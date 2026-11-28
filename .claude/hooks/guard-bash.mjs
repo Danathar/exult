@@ -83,8 +83,9 @@
 //     and `env -C DIR` / `env --chdir=DIR` are read the same way: git is
 //     refused unless DIR stays inside (`git -C tests`); `env -C /tmp ls` runs.
 //     So is `find START -execdir|-okdir git ...`, which runs git in the folder
-//     holding each match: START and its parent must stay inside, and -L /
-//     -follow (a symlink can lead out) count as leaving.
+//     holding each match: START (also after `find --`) and its parent must
+//     stay inside, and -L / -follow (a symlink can lead out) and -files0-from
+//     (starting points read at run time) count as leaving.
 //   - git, node, curl/wget or a shell run through xargs: xargs appends words
 //     read at run time, so none of the argument checks here could see them.
 //   node
@@ -1330,11 +1331,12 @@ function checkDelete(cmd, args) {
 }
 
 // find's starting points: the words after its leading options (-H, -L, -P,
-// -D LIST, -O LEVEL) up to the first expression word. A -D LIST value is read
-// as a starting point too, which can only refuse more.
+// -D LIST, -O LEVEL, ending at `--`) up to the first expression word. A
+// -D LIST value is read as a starting point too, which can only refuse more.
 function findStartingPoints(args) {
     let i = 0;
     while (i < args.length && /^-(?:[HLP]|D|O\d*)$/.test(args[i])) i++;
+    if (args[i] === '--') i++; // `find -- /tmp ...`: the starting points follow
     const starts = [];
     for (; i < args.length && !/^[-(!,)]/.test(args[i]); i++) starts.push(args[i]);
     return starts;
@@ -1344,12 +1346,14 @@ function findStartingPoints(args) {
 // each match. A match is a starting point or a file below it, so the command
 // runs in the starting point or in its parent (`find "$PWD" -maxdepth 0
 // -execdir git ...` runs git in the checkout's parent). -L / -follow can also
-// follow a symlink out of the tree. Read like `env -C DIR`: the command is
-// checked as having left the checkout unless every such folder stays inside.
-// `args` are find's words before the -execdir, so the command's own options
-// (`git log -L 1,2:f`) are not read as find's.
+// follow a symlink out of the tree, and -files0-from FILE reads the starting
+// points from a file or stdin, where they cannot be checked. Read like
+// `env -C DIR`: the command is checked as having left the checkout unless
+// every such folder stays inside. `args` are find's words before the
+// -execdir, so the command's own options (`git log -L 1,2:f`) are not read as
+// find's.
 function execdirState(args, state) {
-    const follow = args.find((a) => a === '-L' || a === '-follow');
+    const follow = args.find((a) => a === '-L' || a === '-follow' || a === '-files0-from');
     const leaves = (start) => leavingDirectory([start], state) !== null || leavingDirectory([dirname(start)], state) !== null;
     const start = follow ?? findStartingPoints(args).find(leaves);
     if (start === undefined) return Object.create(state);
