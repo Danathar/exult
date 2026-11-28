@@ -151,6 +151,10 @@ const allowed = [
     'find -L . -name x -exec git log -1 \\;',
     'find /tmp -name x -exec git log -1 -- {} \\;',
     'find /tmp -name x -execdir ls \\;',
+    "find -- . -name '*.cc' -execdir git log -1 -- {} \\;",
+    'find -P -- tests -execdir git status \\;',
+    'find -- -name x -execdir git status \\;',
+    'find -files0-from list -exec git log -1 -- {} \\;',
     // only -C and -C/--chdir name a directory: not another option's value or a missing one
     'git --version',
     'env -a /usr/bin/git git status',
@@ -1055,6 +1059,13 @@ const blocked = [
     'find -L . -name x -execdir git log -1 \\;',
     'find . -follow -name x -execdir git log -1 \\;',
     'timeout 5 find /tmp -execdir git status \\;',
+    // ... also when the starting points follow `--` or come from -files0-from
+    'find -- /tmp/x -maxdepth 0 -execdir git diff -- a b \\;',
+    'find -P -- /tmp/x -maxdepth 0 -execdir git diff -- a b \\;',
+    'find -- tests /tmp -okdir git status \\;',
+    'printf "/tmp/x\\0" | find -files0-from - -maxdepth 0 -execdir git diff -- a b \\;',
+    'find -files0-from list -execdir git push origin feature \\;',
+    'find . -files0-from list -okdir git status \\;',
     // an arithmetic command or expansion that names a variable git reads
     '(( PATH = 1 )); git log -1',
     '(( HOME = 1 )); git diff HEAD~1 HEAD',
