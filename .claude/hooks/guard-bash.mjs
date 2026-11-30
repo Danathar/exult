@@ -82,10 +82,15 @@
 //     stay inside and are fine. git's own `git -C DIR` (each one, chained)
 //     and `env -C DIR` / `env --chdir=DIR` are read the same way: git is
 //     refused unless DIR stays inside (`git -C tests`); `env -C /tmp ls` runs.
+//     `unshare -w DIR` / `--wd=DIR` and `nsenter --wd=DIR` are read the same way.
 //     So is `find START -execdir|-okdir git ...`, which runs git in the folder
 //     holding each match: START (also after `find --`) and its parent must
 //     stay inside, and -L / -follow (a symlink can lead out) and -files0-from
 //     (starting points read at run time) count as leaving.
+//   - git diff with an operand that names a file outside the checkout (an
+//     absolute path that resolves outside, a `~` word, a `..` component): when
+//     an operand is not a revision, git diff compares plain files and prints
+//     both. `git diff -- README.md` and `HEAD~1..HEAD` are fine.
 //   - git, node, curl/wget or a shell run through xargs: xargs appends words
 //     read at run time, so none of the argument checks here could see them.
 //   node
@@ -585,6 +590,25 @@ function leavingDirectory(dirs, state) {
     return null;
 }
 
+// The first operand of `git diff` (words after `--` included) that names a file
+// outside the checkout: an absolute path that resolves outside, a `~` word, or
+// a `..` path component (`HEAD~1..HEAD` has none). git diff compares two plain
+// files when an operand is not a revision, so `git diff /dev/null .env` prints
+// the file past the Read deny rules; a path inside the checkout is fine.
+function diffOperandOutside(rest, cwd) {
+    let operands = false;
+    for (const a of rest) {
+        if (!operands && a === '--') {
+            operands = true;
+            continue;
+        }
+        if (!operands && a.startsWith('-')) continue;
+        const outside = a.startsWith('/') || a.startsWith('~') || a.split('/').includes('..');
+        if (outside && !staysInCheckout('cd', a, cwd, checkoutRoot(cwd), false)) return a;
+    }
+    return undefined;
+}
+
 function checkGit(args, inlineEnv = {}, exported = {}, cwd = undefined) {
     // Walk global options to find the subcommand, vetting `-c key=value`.
     let i = 0;
@@ -667,6 +691,16 @@ function checkGit(args, inlineEnv = {}, exported = {}, cwd = undefined) {
             `Blocked: \`git ${sub ?? ''} ${refused}\` writes a file, reads outside the repository or runs a program. ` +
                 'Read the output on stdout instead (pipe it, or use the Write tool to save it).'
         );
+    }
+    if (sub === 'diff') {
+        const outside = diffOperandOutside(rest, cwd);
+        if (outside !== undefined) {
+            return block(
+                `Blocked: \`git diff ${outside}\` names a path outside this checkout. When an operand is not a ` +
+                    'revision, git diff compares plain files and prints both, past the Read deny rules. ' +
+                    'Name only paths inside the checkout.'
+            );
+        }
     }
     if (GIT_UPLOAD_PACK_SUBCOMMANDS.has(sub)) {
         const program = rest.find(
@@ -1446,6 +1480,38 @@ function envOptions(w) {
     return done({ target: -1, script: null, rest: w.length });
 }
 
+// The state of a command that a wrapper starts in one of `dirs` (`env -C DIR`,
+// `unshare -w DIR`): read as `cd DIR` is, so a git it runs is refused below
+// unless every DIR stays inside the checkout. `via` names the wrapper's option
+// in the refusal.
+function startedIn(dirs, via, state) {
+    if (!dirs.length) return state;
+    const left = dirs.map((dir) => leavingDirectory([dir], state)).find((dir) => dir !== null);
+    const last = dirs[dirs.length - 1];
+    return Object.assign(
+        Object.create(state),
+        left === undefined
+            ? { cwd: state.cwd === null ? null : resolve(state.cwd ?? process.cwd(), last) }
+            : { cwd: null, leftCheckout: state.leftCheckout ?? `${via} ${left}` }
+    );
+}
+
+// The directories `unshare -w DIR` / `--wd=DIR` and `nsenter -wDIR` / `--wd=DIR`
+// start their command in, from the wrapper's options (one option per word, see
+// expandWrapperOptions()). unshare's value may be the next word; nsenter's is
+// optional and only ever attached, and a bare `nsenter -w` enters the working
+// directory of the target process, which is unknown here (undefined).
+function wrapperWorkDirs(cmd, opts) {
+    const dirs = [];
+    for (let k = 0; k < opts.length; k++) {
+        const o = opts[k];
+        if (o === '-w' || o === '--wd') dirs.push(cmd === 'unshare' ? opts[++k] : undefined);
+        else if (o.startsWith('--wd=')) dirs.push(o.slice(5));
+        else if (/^-w./.test(o)) dirs.push(o.slice(2));
+    }
+    return dirs;
+}
+
 // Commands that systemd-run / flatpak-spawn may run and that this hook analyses.
 const ANALYSED = new Set([
     'gh', 'git', 'node', 'nodejs', 'eval', 'source', '.', 'systemd-run', 'flatpak-spawn', 'cmake', 'ninja', 'meson', 'checkinstall',
@@ -1630,16 +1696,7 @@ function checkSegment(words, state) {
             if (cleared) state = Object.assign(Object.create(state), { envCleared: true });
             // `env -C DIR` / `--chdir=DIR` starts the command in DIR, which is read
             // as `cd DIR` is: a git it runs is refused below unless DIR stays inside.
-            if (chdir.length) {
-                const left = chdir.map((dir) => leavingDirectory([dir], state)).find((dir) => dir !== null);
-                const last = chdir[chdir.length - 1];
-                state = Object.assign(
-                    Object.create(state),
-                    left === undefined
-                        ? { cwd: state.cwd === null ? null : resolve(state.cwd ?? process.cwd(), last) }
-                        : { cwd: null, leftCheckout: state.leftCheckout ?? `env -C ${left}` }
-                );
-            }
+            state = startedIn(chdir, 'env -C', state);
             if (script !== null) {
                 // Check the string on its own, then as the head of the command
                 // that still has the remaining words appended.
@@ -1663,6 +1720,10 @@ function checkSegment(words, state) {
         // Look through the wrapper to the command it runs: skip its own options
         // (and their values), NAME=value words, and operands such as timeout's duration.
         const idx = wrapperTarget(w);
+        // `unshare -w DIR` / `nsenter --wd=DIR` start the command in DIR as well.
+        if (cmd === 'unshare' || cmd === 'nsenter') {
+            state = startedIn(wrapperWorkDirs(cmd, w.slice(1, idx === -1 ? w.length : idx)), `${cmd} -w`, state);
+        }
         for (const x of w.slice(1, idx === -1 ? w.length : idx)) {
             if (isAssignment(x)) {
                 const eq = x.indexOf('=');
@@ -1739,7 +1800,7 @@ function checkSegment(words, state) {
               : cmd === 'for' || cmd === 'select'
                 ? [args[0]]
                 : cmd === 'getopts'
-                  ? [args[1]]
+                  ? [args[args[0] === '--' ? 2 : 1]]
                   : [];
     for (const name of assigned) {
         // `for ((i = 0; ...))` names no variable: the reader splits the arithmetic off.
