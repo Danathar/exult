@@ -220,3 +220,10 @@ after: },
 original: sed: { short: 'efl', attached: 'i', long: ['--expression', '--file', '--line-length'] },
 mutant: sed: { short: 'efl', attached: 'i', long: ['--expression', '--file'] },
 reason: equivalent: the --line-length value is a number, so read as an operand it names no game data and no test input can tell the two readings apart
+
+file: .claude/hooks/guard-bash.mjs
+line: 607
+after: const outside = a.startsWith('/') || a.startsWith('~') || a.split('/').includes('..');
+original: if (outside && !staysInCheckout('cd', a, cwd, checkoutRoot(cwd), false)) return a;
+mutant: if (outside && !staysInCheckout('cd', a, cwd, checkoutRoot(cwd), true)) return a;
+reason: equivalent: the cdpath flag only refuses a relative word not starting ./, and outside holds only for an absolute word, a ~ word (refused either way) or a .. component (refused either way)

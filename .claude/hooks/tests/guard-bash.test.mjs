@@ -95,6 +95,13 @@ const allowed = [
     'getopts ab opt; git log -1',
     'getopts -- ab opt; git log -1',
     'git diff -- README.md tests/fixtures/gate-refusal-corpus.json',
+    // an option word before `--` is not a file operand, even with a .. in its value
+    'git diff --src-prefix=a/../ --dst-prefix=b/ HEAD',
+    // only unshare's -w / --wd names a folder; -r does not, nor git's own -w
+    'unshare -r git status',
+    'unshare -r git diff -w',
+    // flock's -w is a timeout, not a folder: only unshare and nsenter are read for one
+    'flock -w 5 .lock git status',
     'git show HEAD:configure.ac',
     // the walk steps over --attr-source's value to the subcommand
     'git --attr-source HEAD log -p -1',
@@ -1089,6 +1096,8 @@ const blocked = [
     'git diff -- ~/.bashrc ~/.profile',
     'git diff -- ../x',
     'git diff HEAD -- ../x',
+    // after `--` a word starting with - is an operand, not an option
+    'git diff -- -a/../../../x',
     'git -C tests diff -- ../../../x',
     'timeout 5 git diff /dev/null ./.env',
     'git status\ngit diff /dev/null ./.env',
