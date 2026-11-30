@@ -90,6 +90,11 @@ const allowed = [
     'git log --oneline -20',
     'git log -p --output-indicator-new=+ -1',
     'git diff --stat origin/master...HEAD',
+    'git diff HEAD~1..HEAD -- README.md',
+    'unshare -w tests git log -1',
+    'getopts ab opt; git log -1',
+    'getopts -- ab opt; git log -1',
+    'git diff -- README.md tests/fixtures/gate-refusal-corpus.json',
     'git show HEAD:configure.ac',
     // the walk steps over --attr-source's value to the subcommand
     'git --attr-source HEAD log -p -1',
@@ -1066,6 +1071,40 @@ const blocked = [
     'printf "/tmp/x\\0" | find -files0-from - -maxdepth 0 -execdir git diff -- a b \\;',
     'find -files0-from list -execdir git push origin feature \\;',
     'find . -files0-from list -okdir git status \\;',
+    // `unshare -w DIR` and `nsenter --wd=DIR` start the command in DIR, so they are
+    // the same directory change as env -C
+    'unshare -w /tmp git diff -- x .env',
+    'unshare -w/tmp git log -1',
+    'unshare --wd /tmp git log -1',
+    'unshare --wd=/tmp git log -1',
+    'unshare -r -w tests -w /tmp git log -1',
+    'timeout 5 unshare -w /tmp git log -1',
+    'nsenter --wd=/tmp git log -1',
+    'nsenter -w/tmp git log -1',
+    'nsenter -t 1 -w git log -1',
+    // git diff compares plain files when an operand is not a revision, so a path
+    // outside the checkout is printed past the Read deny rules
+    'git diff /dev/null ./.env',
+    'git diff -- /dev/null .env',
+    'git diff -- ~/.bashrc ~/.profile',
+    'git diff -- ../x',
+    'git diff HEAD -- ../x',
+    'git -C tests diff -- ../../../x',
+    'timeout 5 git diff /dev/null ./.env',
+    'git status\ngit diff /dev/null ./.env',
+    'git status && git diff /dev/null ./.env',
+    "script -qc 'git diff /dev/null ./.env' /dev/null",
+    'touch git; g?t diff /dev/null ./.env',
+    'shopt -s extglob\n/usr/bin/g@(i)t diff /dev/null ./.env',
+    "bash -O extglob -c '/usr/bin/g@\\\n(i)t diff /dev/null ./.env'",
+    // an unquoted here-document body's apostrophes are text; its $(...) still runs
+    "git log -1 <<EOF\necho it's\nx $(git diff --src-prefix='x|' /dev/null .env >&2)\nit's\nEOF",
+    // a # inside (( )) is a base, and << a shift: the commands after them still run
+    '((#)); git log --output=x -1',
+    '(( y = 1 <<E ))\necho \'x\nE\n\' ; git log --output=x -1',
+    // getopts assigns the name after `--` as well
+    'getopts -- ab PATH; git log -1',
+    'getopts -- ab HOME; git log -1',
     // an arithmetic command or expansion that names a variable git reads
     '(( PATH = 1 )); git log -1',
     '(( HOME = 1 )); git diff HEAD~1 HEAD',
