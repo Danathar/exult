@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkCommand, normalizeRepo, namesOtherRepo, tokenize } from '../guard-bash.mjs';
@@ -1268,19 +1268,19 @@ test('pushing HEAD or no refspec is blocked on master and allowed on other branc
         git('init', '-q', '-b', 'master');
         git('remote', 'add', 'origin', 'https://github.com/Danathar/exult');
         for (const cmd of ['git push -u origin HEAD', 'git push origin @', 'git push origin']) {
-            assert.equal(run(cmd, 'Bash', dir).status, 2, cmd);
+            assert.equal(run(cmd, 'Bash', dir, NO_PROJECT_ENV).status, 2, cmd);
         }
         git('checkout', '-q', '-b', 'feature');
         for (const cmd of ['git push -u origin HEAD', 'git push origin @', 'git push origin', 'git push origin feature']) {
-            assert.equal(run(cmd, 'Bash', dir).status, 0, cmd);
+            assert.equal(run(cmd, 'Bash', dir, NO_PROJECT_ENV).status, 0, cmd);
         }
-        assert.equal(run('git push origin HEAD:master', 'Bash', dir).status, 2);
+        assert.equal(run('git push origin HEAD:master', 'Bash', dir, NO_PROJECT_ENV).status, 2);
         // git resolves `heads/master` to refs/heads/master on the remote (#66)
-        assert.equal(run('git push origin feature:heads/master', 'Bash', dir).status, 2);
-        assert.equal(run('git push origin feature:heads/foo', 'Bash', dir).status, 0);
+        assert.equal(run('git push origin feature:heads/master', 'Bash', dir, NO_PROJECT_ENV).status, 2);
+        assert.equal(run('git push origin feature:heads/foo', 'Bash', dir, NO_PROJECT_ENV).status, 0);
         // origin must be this repository, however the repository is reached
         git('remote', 'set-url', 'origin', 'https://github.com/exult/exult.git');
-        assert.equal(run('git push origin feature', 'Bash', dir).status, 2, 'upstream origin');
+        assert.equal(run('git push origin feature', 'Bash', dir, NO_PROJECT_ENV).status, 2, 'upstream origin');
         assert.equal(run(`git -C ${dir} push origin feature`, 'Bash', dir, NO_PROJECT_ENV).status, 2, '-C into an upstream-origin repo');
         assert.equal(run(`cd ${dir} && git push origin feature`, 'Bash', dir, NO_PROJECT_ENV).status, 2, 'cd into an upstream-origin repo');
         git('remote', 'set-url', 'origin', 'https://github.com/Danathar/exult');
@@ -1326,6 +1326,51 @@ test('git after a directory change runs only where the change stays inside the c
         const e = run('env --chdir=/tmp git diff -- x .env', 'Bash', dir, NO_PROJECT_ENV);
         assert.match(e.stderr, /`git` after `env -C \/tmp`, which may leave this checkout/);
     } finally {
+        rmSync(dir, { recursive: true, force: true });
+        rmSync(outside, { recursive: true, force: true });
+    }
+});
+
+// Claude Code keeps the Bash tool's directory between calls and sends it as
+// `cwd`, so a cd in an earlier call counts as one in this command line (#509).
+test('git is refused when the session directory is already outside the checkout', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'guard-session-'));
+    const outside = mkdtempSync(join(tmpdir(), 'guard-session-out-'));
+    const link = `${dir}-link`;
+    const from = (command, cwd, project = dir, hookCwd = undefined) =>
+        spawnSync(process.execPath, [HOOK], {
+            input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, ...(cwd === undefined ? {} : { cwd }) }),
+            encoding: 'utf8',
+            cwd: hookCwd,
+            env: project === null ? NO_PROJECT_ENV : { ...NO_PROJECT_ENV, CLAUDE_PROJECT_DIR: project },
+        });
+    try {
+        mkdirSync(join(dir, 'inside'));
+        symlinkSync(dir, link);
+        for (const command of ['git log -p', 'git log -1', 'git diff -- a b', 'git status', `git -C ${dir} status`]) {
+            assert.equal(from(command, outside).status, 2, `${command} from outside`);
+            assert.equal(from(command, dir).status, 0, `${command} from the root`);
+            assert.equal(from(command, join(dir, 'inside')).status, 0, `${command} from a subfolder`);
+        }
+        // the project reached through a symlink is still the project
+        assert.equal(from('git log -1', dir, link).status, 0, 'symlinked project, real cwd');
+        assert.equal(from('git log -1', join(link, 'inside'), dir).status, 0, 'real project, symlinked cwd');
+        // with no cwd in the payload the hook's own directory is the session's
+        assert.equal(from('git log -1', undefined, dir, outside).status, 2, 'no payload cwd, hook outside');
+        assert.equal(from('git log -1', undefined, dir, dir).status, 0, 'no payload cwd, hook in the project');
+        assert.equal(from('git log -1', '', dir, outside).status, 2, 'empty payload cwd, hook outside');
+        // a directory that no longer exists is compared as written
+        assert.equal(from('git log -1', join(outside, 'gone')).status, 2, 'missing folder outside');
+        assert.equal(from('git log -1', join(realpathSync(dir), 'gone')).status, 0, 'missing folder inside');
+        // with no project named, the session's own directory is the checkout
+        assert.equal(from('git log -1', outside, null, dir).status, 0, 'no project dir');
+        // commands other than git still run outside
+        assert.equal(from('ls', outside).status, 0);
+        const r = from('git log -p', outside);
+        assert.match(r.stderr, new RegExp(`\`git\` after \`cd ${outside}\`, which may leave this checkout`));
+        assert.match(r.stderr, /A cd in an earlier call counts too/);
+    } finally {
+        rmSync(link, { force: true });
         rmSync(dir, { recursive: true, force: true });
         rmSync(outside, { recursive: true, force: true });
     }

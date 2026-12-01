@@ -86,7 +86,9 @@
 //     So is `find START -execdir|-okdir git ...`, which runs git in the folder
 //     holding each match: START (also after `find --`) and its parent must
 //     stay inside, and -L / -follow (a symlink can lead out) and -files0-from
-//     (starting points read at run time) count as leaving.
+//     (starting points read at run time) count as leaving. Claude Code keeps
+//     the shell's directory between calls, so a session whose directory is
+//     already outside the checkout counts as having left it.
 //   - git diff with an operand that names a file outside the checkout (an
 //     absolute path that resolves outside, a `~` word, a `..` component): when
 //     an operand is not a revision, git diff compares plain files and prints
@@ -563,8 +565,29 @@ function gitAfterDirectoryChange(change) {
     return block(
         `Blocked: \`git\` after \`${change}\`, which may leave this checkout. Outside it git reads another ` +
             "repository's config, or with no repository compares plain files (`git diff -- a b` prints both), " +
-            'past the Read deny rules. Change only into a folder inside the checkout, or run git from the project.'
+            'past the Read deny rules. Change only into a folder inside the checkout, or run git from the project. ' +
+            'A cd in an earlier call counts too: the shell keeps its directory, so cd back to the project in a call ' +
+            'of its own first.'
     );
+}
+
+// Claude Code keeps the Bash tool's directory between calls and reports it as
+// `cwd`, so a `cd` in an earlier call carries over into this one. A session
+// already outside the checkout starts as having left it, as the same cd in
+// this command line would. Both sides are real paths, so a `/home` ->
+// `/var/home` link still matches the project.
+export function startState(cwd) {
+    const state = typeof cwd === 'string' ? { cwd } : {};
+    const from = state.cwd || process.cwd();
+    const root = checkoutRoot(from);
+    let real = resolve(from);
+    try {
+        real = realpathSync(real);
+    } catch {
+        // A directory that does not resolve is compared as written.
+    }
+    if (real !== root && !real.startsWith(`${root}/`)) state.leftCheckout = `cd ${from}`;
+    return state;
 }
 
 // The `-C DIR` values among git's global options, in order (each is relative
@@ -2001,7 +2024,7 @@ export function main(check = checkCommand, budgetMs = BUDGET_MS) {
         if (typeof command !== 'string' || !command.trim()) process.exit(0);
 
         startBudget(budgetMs);
-        const result = check(command, typeof payload?.cwd === 'string' ? { cwd: payload.cwd } : {});
+        const result = check(command, startState(payload?.cwd));
         if (result) {
             process.stderr.write(`guard-bash: ${result.reason}\n`);
             process.exit(2);
