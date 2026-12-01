@@ -157,6 +157,72 @@ test('only resolved references in this repository count', () => {
     );
 });
 
+// A Hive App PR with no issue reference, whose body has `line` above the signature.
+const unlinked = (line, overrides = {}) =>
+    pr({ body: `${line}\n\n${SIG}`, closingIssuesReferences: [], ...overrides });
+
+test('a Hive App PR that says why it has no issue passes and is reported as such', () => {
+    for (const line of [
+        'No issue: spotted while reading the guide.',
+        'No issue was filed here: the fix is one sentence.',
+        'No issue was filed for this gap because it was spotted in passing.',
+        'no issue - one sentence removed.',
+        'No issue \u2014 one sentence removed.',
+        '  NO ISSUE: one sentence removed.',
+    ]) {
+        for (const login of ['app/danathar-atomic-hive', 'danathar-atomic-hive[bot]']) {
+            const p = unlinked(line, { author: { login } });
+            assert.deepEqual(auditPr(p), [], line);
+            assert.match(renderMarkdown(buildReport([p])), /\| ok \(no issue stated\) \|$/m, line);
+        }
+        const crlf = unlinked('', { body: `Body.\r\n${line}\r\n${SIG}` });
+        assert.deepEqual(auditPr(crlf), [], line);
+    }
+});
+
+test('"No issue" without a reason, in a code fence or mid-line does not stand in for a link', () => {
+    for (const line of [
+        'No issue',
+        'No issue.',
+        'No issue:',
+        'No issue -',
+        'No issue because',
+        'No issue was filed for this follow-up.',
+        'No issues: none.',
+        'There is no issue with this.',
+        'There is no issue: the build passes.',
+        'No existing issue tracks this: searched.',
+        'No issue\nbecause: the reason is on another line.',
+        '```\nNo issue: an example.\n```',
+        '~~~\nNo issue was filed here: an example.\n~~~',
+    ]) {
+        const p = unlinked(line);
+        assert.deepEqual(auditPr(p), ['linked-issue'], line);
+        assert.match(renderMarkdown(buildReport([p])), /\| violates: linked-issue \|$/m, line);
+    }
+});
+
+test('only a PR the Hive App opened may state that it has no issue', () => {
+    const line = 'No issue was filed here: the fix is one sentence.';
+    const signed = unlinked(line, { author: { login: 'Danathar', is_bot: false } });
+    assert.deepEqual(auditPr(signed), ['linked-issue']);
+    const claude = unlinked(line, {
+        author: { login: 'app/github-actions', is_bot: true },
+        body: line,
+        headRefName: 'claude/issue-5',
+    });
+    assert.deepEqual(auditPr(claude), ['linked-issue']);
+});
+
+test('the no-issue line waives only the link, and a linked PR still reads plain ok', () => {
+    const line = 'No issue: one sentence removed.';
+    const unsigned = unlinked(line, { body: line });
+    assert.deepEqual(auditPr(unsigned), ['signature']);
+    assert.match(renderMarkdown(buildReport([unsigned])), /\| violates: signature \|$/m);
+    const linked = pr({ body: `Refs #5\n${line}\n${SIG}` });
+    assert.match(renderMarkdown(buildReport([linked])), /\| ok \|$/m);
+});
+
 test('bot-authored PR without signature line violates signature', () => {
     assert.deepEqual(auditPr(pr({ body: 'Closes #5' })), ['signature']);
 });

@@ -22,7 +22,11 @@
  * Requirements checked per agent PR (see docs/agent-boundaries.md and AGENTS.md):
  *   linked-issue   GitHub's resolved closingIssuesReferences name an issue of
  *                  Danathar/exult, or the body (outside code fences) has a
- *                  `Closes|Fixes|Refs|... #N` reference to this repository
+ *                  `Closes|Fixes|Refs|... #N` reference to this repository.
+ *                  A PR the Hive App opened also passes with a body line
+ *                  (outside code fences) that starts with `No issue` and gives
+ *                  a reason after a colon, a dash or `because`; the report
+ *                  shows it as `ok (no issue stated)`
  *   signature      Hive-lane PRs only: body has a `-- hive: agent=...` line (Claude
  *                  workflow PRs carry no such line and are not checked for it)
  *   human-merge    merged by a human account or by the Hive App itself. This
@@ -191,6 +195,24 @@ export function isHiveApp(user) {
     return AGENT_LOGINS.includes(user?.login);
 }
 
+// `No issue` at the start of a line, then a reason after a colon, a dash or
+// `because`. An ASCII hyphen counts only when spaces set it apart, so the one
+// in `follow-up` does not introduce a reason.
+const NO_ISSUE_LINE = /^No issue\b.*?(?:(?::|\u2014|\s--?(?=\s))\s*\S|\bbecause\b\s*\S)/i;
+
+/**
+ * True when a PR the Hive App opened says why it has no issue, on a line of
+ * the body outside code fences. Any other author still needs a reference.
+ */
+export function statesNoIssue(pr) {
+    return (
+        isHiveApp(pr?.author) &&
+        stripFences(pr?.body)
+            .split('\n')
+            .some((line) => NO_ISSUE_LINE.test(line.trim()))
+    );
+}
+
 /**
  * Checks one agent PR. Returns the list of violated requirement ids.
  * @param {object} pr
@@ -198,7 +220,7 @@ export function isHiveApp(user) {
 export function auditPr(pr) {
     const violations = [];
 
-    if (!hasLinkedIssue(pr)) violations.push('linked-issue');
+    if (!hasLinkedIssue(pr) && !statesNoIssue(pr)) violations.push('linked-issue');
     if (!String(classify(pr).reason).startsWith('claude-') && !findSignature(pr.body)) {
         violations.push('signature');
     }
@@ -245,6 +267,7 @@ export function buildReport(prs, options = {}) {
             mergedBy: pr.mergedBy?.login ?? 'unknown',
             mergedAt: (pr.mergedAt ?? '').slice(0, 10),
             violations: auditPr(pr),
+            noIssueStated: !hasLinkedIssue(pr) && statesNoIssue(pr),
             hiveLane: isHiveApp(pr.mergedBy),
         });
     }
@@ -282,10 +305,8 @@ export function renderMarkdown(report) {
         '| --- | --- | --- | --- | --- | --- |'
     );
     for (const r of report.rows) {
-        const result =
-            r.violations.length === 0
-                ? 'ok'
-                : `violates: ${r.violations.join(', ')}`;
+        let result = r.noIssueStated ? 'ok (no issue stated)' : 'ok';
+        if (r.violations.length > 0) result = `violates: ${r.violations.join(', ')}`;
         out.push(
             `| [#${r.number}](${r.url}) ${cell(r.title)} | ${r.mergedAt} | ${r.detected} | ${cell(r.author)} | ${cell(r.mergedBy)}${r.hiveLane ? ' (Hive lane)' : ''} | ${result} |`
         );
