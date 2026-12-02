@@ -1606,10 +1606,10 @@ Game_object* Game_map::locate_shape(
 		cy   = c_num_chunks - 1;
 	}
 	Game_object* obj = nullptr;
-	// The selection can outlive the object's place in the world: a teleport
-	// caches out far superchunks and removes their objects. Such an object
-	// has no chunk (and reports chunk 255,255), so start from the beginning.
-	if (start && start->get_outermost()->is_pos_invalid()) {
+	// The start object (Exult Studio's selection) may no longer be on this
+	// map, e.g. after teleporting away: its chunk is gone, or belongs to
+	// another map. Search from the beginning instead.
+	if (start && start->get_outermost()->get_map() != this) {
 		start = nullptr;
 	}
 	if (start) {    // Start here.
