@@ -546,7 +546,7 @@ const PROJECT_DIR_WORDS = new Set(['$CLAUDE_PROJECT_DIR', '${CLAUDE_PROJECT_DIR}
 // that resolves (symlinks followed) inside the checkout, or the project
 // directory itself, counts: no operand (HOME), `-`, `+N`, a `..` component, a
 // word the shell expands, and a bare name while CDPATH may be set all may leave.
-function staysInCheckout(cmd, target, from, root, cdpath) {
+function staysInCheckout(cmd, target, from, root, cdpath, changed = false) {
     if (cmd === 'popd' || target === undefined || from === null) return false;
     if (PROJECT_DIR_WORDS.has(target)) return Boolean(process.env.CLAUDE_PROJECT_DIR);
     if (target.startsWith('+') || /[$`~{*?[\\]/.test(target)) return false;
@@ -558,6 +558,9 @@ function staysInCheckout(cmd, target, from, root, cdpath) {
     } catch {
         // cd fails on a missing directory and the shell stays where it was.
     }
+    // Once an earlier command of the same string ran, the disk read above cannot
+    // see a link it made (`ln -s / t && cd t`): only the project root stays.
+    if (changed) return isAbsolute(target) && real === root;
     return real === root || real.startsWith(`${root}/`);
 }
 
@@ -1529,6 +1532,11 @@ function wrapperWorkDirs(cmd, opts) {
     for (let k = 0; k < opts.length; k++) {
         const o = opts[k];
         if (o === '-w' || o === '--wd') dirs.push(cmd === 'unshare' ? opts[++k] : undefined);
+        // unshare -R DIR / --root=DIR (or any prefix of --root, as getopt reads
+        // it) runs the command with DIR as its root.
+        else if (cmd === 'unshare' && (o === '-R' || /^--r(o(o(t)?)?)?$/.test(o))) dirs.push(opts[++k]);
+        else if (cmd === 'unshare' && /^--r(o(o(t)?)?)?=/.test(o)) dirs.push(o.slice(o.indexOf('=') + 1));
+        else if (cmd === 'unshare' && /^-R./.test(o)) dirs.push(o.slice(2));
         else if (o.startsWith('--wd=')) dirs.push(o.slice(5));
         else if (/^-w./.test(o)) dirs.push(o.slice(2));
     }
@@ -1854,7 +1862,7 @@ function checkSegment(words, state) {
         const known = cmd !== 'popd' && target !== undefined && target !== '-' && state.cwd !== null && !/[$`~{*?[\\]/.test(target);
         // The checkout is fixed by the first change, from where the command started.
         state.root ??= checkoutRoot(state.cwd);
-        if (!state.leftCheckout && !staysInCheckout(cmd, target, state.cwd, state.root, Boolean(process.env.CDPATH) || state.cdpath)) {
+        if (!state.leftCheckout && !staysInCheckout(cmd, target, state.cwd, state.root, Boolean(process.env.CDPATH) || state.cdpath, state.changed)) {
             state.leftCheckout = w.join(' ');
         }
         state.cwd = known ? resolve(state.cwd ?? process.cwd(), target) : null;
@@ -1970,6 +1978,9 @@ function checkSegment(words, state) {
     return checkUnlistedProgram(w, inlineEnv, nested);
 }
 
+// The git subcommands that make, rename and remove no directory entry.
+const TREE_READING_GIT = new Set(['status', 'diff', 'log', 'show']);
+
 // Segments whose directory change checkSegment() followed (a spelled-out cd,
 // pushd or popd, also behind a wrapper such as `builtin cd`).
 const followedCd = new WeakSet();
@@ -1996,6 +2007,13 @@ export function checkCommand(command, state = {}) {
             if (!followedCd.has(words) && changesDirectory(words)) {
                 state.cwd = null;
                 state.leftCheckout ??= words.join(' ');
+            }
+            // Any other command may make, rename or replace a directory (`ln -s`,
+            // `mv`, a checkout) that a later cd names; the disk read in
+            // staysInCheckout() cannot see that yet. A directory change and a git
+            // read that makes none do not count.
+            if (words.length && !followedCd.has(words) && !(words[0] === 'git' && TREE_READING_GIT.has(words[1]))) {
+                state.changed = true;
             }
         }
     } finally {
