@@ -143,6 +143,7 @@ const allowed = [
     // a directory change that stays inside the checkout, or comes after git
     'cd tests && git log -1',
     'cd ./tests/unit && git status',
+    "cd tests && sh -c 'git log -1'",
     'git status; cd /tmp',
     'cd /tmp && ls',
     // git -C and env -C into a folder inside the checkout, or env -C running no git
@@ -1031,6 +1032,12 @@ const blocked = [
     'cd /tmp; git diff -- x .env',
     '(cd /tmp && git diff -- x .env)',
     'pushd /tmp && git diff -- x .env',
+    // git handed to a shell or eval after the directory change runs where the cd left the shell
+    "cd /tmp && sh -c 'git diff -- x .env'",
+    "pushd /tmp; bash -c 'git diff -- x .env'",
+    "(cd /tmp; sh -c 'git diff -- x .env')",
+    'cd /tmp && eval git diff -- x .env',
+    "cd /tmp && eval 'git diff -- x .env'",
     'cd && git diff -- .netrc .env',
     'cd "$HOME" && git status',
     'cd - && git log -1',
