@@ -207,6 +207,9 @@ If several shapes match, one prompt lists them all ("Shapes 1323, 1330 are 8x8 f
 
 ## Testing
 
+**Unit tests**
+- `tests/unit/test_vgafile_bounds.cc` covers `Vga_file::is_flat`: a tile is a flat, an RLE shape, an empty slot and numbers outside the table are not, and a file with no shapes answers `false`.
+
 **Original data (regression)**
 - Load BG and SI. Shapes 0–149 still render, paint and save the same, and terrain and chunk saves don't change.
 - Exult Studio's tiled PNG export/import and 8x8 import check still work for 0–149.

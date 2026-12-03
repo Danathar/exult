@@ -415,9 +415,10 @@ public:
 
 	// Is shape an 8x8 flat?
 	bool is_flat(int shapenum) {
-		if (shapenum < 0 || shapenum >= get_num_shapes()) {
-			return false;
+		if (!is_good()) {
+			return false;    // get_shape() asserts on an empty table.
 		}
+		// get_shape() refuses numbers outside the table.
 		Shape_frame* frame = get_shape(shapenum, 0);
 		return frame != nullptr && !frame->is_rle();
 	}

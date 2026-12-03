@@ -117,6 +117,30 @@
 ## Applying or changing the ruleset
   prose: narrative: the owner's steps to apply the ruleset file
 
+[docs/flat_shapes.md]
+## Overview
+  prose: narrative: what the change does and why; no CI or tooling fact
+## Table of Contents
+  prose: narrative: the page's own index
+## Helper: Vga_file::is_flat
+  prose: narrative: describes engine code the unit tests in tests/unit/test_vgafile_bounds.cc exercise; no test reads the page
+## Exult Studio: Shape Browser
+  prose: narrative: describes Exult Studio code, which no unit test builds
+## Exult Studio: Object Shape Fields
+  prose: narrative: describes Exult Studio code, which no unit test builds
+## Unused Shapes Report
+  prose: narrative: describes engine and Exult Studio code, which no unit test builds
+## Exult Studio: Frame Types
+  prose: narrative: describes Exult Studio code, which no unit test builds
+## Guards
+  prose: narrative: a table of code guards in the engine and Exult Studio; no test reads it
+## Known Limits
+  prose: narrative: known limits of the change; no CI or tooling fact
+## Status
+  prose: narrative: progress table of the port; no CI or tooling fact
+## Testing
+  prose: narrative: a manual checklist for Exult Studio; no CI or tooling fact
+
 [docs/fork-delta.md]
 ## Keeping it current
   prose: narrative: how the docs/fork-delta/ entries are kept
