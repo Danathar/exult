@@ -133,3 +133,63 @@ TEST(rle_frame_with_encoded_run_past_the_end_loads_empty) {
 	// Repeat run with no colour byte.
 	CHECK(loads_empty({9, 0, 0, 0, 0, 0, 9}));
 }
+
+// shapes/vgafile.h: Vga_file::is_flat is true only for a shape whose frame 0
+// is an 8x8 flat, whether or not that frame was loaded yet.
+TEST(vga_is_flat_is_true_for_a_tile_and_false_for_empty_slots) {
+	write_shape_file();
+	Vga_file file(shape_file_name);
+	CHECK(file.is_flat(0));
+	// Asking again, with the frame now in memory, gives the same answer.
+	CHECK(file.is_flat(0));
+	CHECK(!file.is_flat(1));
+	CHECK(!file.is_flat(shape_count - 1));
+	std::remove(shape_file_name);
+}
+
+TEST(vga_is_flat_is_false_outside_the_table) {
+	write_shape_file();
+	Vga_file file(shape_file_name);
+	CHECK(!file.is_flat(-1));
+	CHECK(!file.is_flat(shape_count));
+	CHECK(!file.is_flat(32767));
+	std::remove(shape_file_name);
+}
+
+TEST(vga_is_flat_is_false_for_a_file_with_no_shapes) {
+	Vga_file file;
+	CHECK(!file.is_flat(0));
+}
+
+TEST(vga_is_flat_is_false_for_an_rle_shape) {
+	// A one-shape flex file whose only entry is a valid RLE shape.
+	std::vector<unsigned char> shape(16, 0);
+	shape.insert(shape.end(), {8, 0, 0, 0, 0, 0, 1, 2, 3, 4, 0, 0});
+	const auto total = static_cast<uint32_t>(shape.size());
+	shape[0]         = static_cast<unsigned char>(total & 0xff);
+	shape[1]         = static_cast<unsigned char>(total >> 8);
+	shape[4]         = 8;
+	shape[8]         = 3;
+
+	constexpr uint32_t         table_end = 0x80 + 8;
+	std::vector<unsigned char> bytes(table_end, 0);
+	bytes[0x50] = 0x00;    // Flex magic, little-endian 0xffff1a00.
+	bytes[0x51] = 0x1a;
+	bytes[0x52] = 0xff;
+	bytes[0x53] = 0xff;
+	bytes[0x54] = 1;
+	bytes[0x80] = static_cast<unsigned char>(table_end);
+	bytes[0x84] = static_cast<unsigned char>(total);
+	bytes.insert(bytes.end(), shape.begin(), shape.end());
+	{
+		std::ofstream out(shape_file_name, std::ios::binary);
+		out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+	}
+	Vga_file file(shape_file_name);
+	CHECK(file.get_num_shapes() == 1);
+	Shape_frame* frame = file.get_shape(0, 0);
+	CHECK(frame != nullptr);
+	CHECK(frame != nullptr && frame->is_rle());
+	CHECK(!file.is_flat(0));
+	std::remove(shape_file_name);
+}
