@@ -177,11 +177,11 @@ import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
 // repositories that carry this guard; see shell-reader.mjs.
 import {
-    ARGUMENT_ONLY_PROGRAMS, braceExpands, braceForms, BUDGET_MS, changesDirectory, CHDIR, COMMAND_STRING_SEPARATORS, commandNameReader,
-    commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, fishScripts, GIT_EXEC_OPTION,
+    ARGUMENT_ONLY_PROGRAMS, arithmeticAsText, BRACE_INNERMOST, braceForms, braceSequence, BUDGET_MS, changesDirectory, CHDIR, COMMAND_STRING_SEPARATORS, commandNameReader,
+    closeParen, commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, fishScripts, GIT_EXEC_OPTION,
     GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, GLOB, globMatches, isAssignment, KEYWORDS,
-    MAX_UNLISTED_INNER, OverBudget, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv, SAFE_ENV, SHELLS, spend, startBudget,
-    tokenize, unmarked, unquoted, WATCHED_ENV, WRAPPERS, wrapperTarget,
+    MAX_BRACE_FORMS, MAX_UNLISTED_INNER, OverBudget, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv, SAFE_ENV, SHELLS, spend, startBudget,
+    tokenize, unquoted, walkExpanded, WATCHED_ENV, WRAPPERS, wrapperTarget,
 } from './shell-reader.mjs';
 
 // Kept importable from here, where they were defined before the split.
@@ -639,23 +639,89 @@ function diffOperandOutside(rest, cwd) {
 // reader's mark for an unquoted substitution).
 const SUBSTITUTION_OR_PARAMETER = /`|\$[\w({@*#?!$-]/;
 
+// Stand-ins for a group braceExpands() has read and found unchanged.
+const GROUP_OPEN = '\uE130';
+const GROUP_CLOSE = '\uE131';
+
+/**
+ * True if bash's brace expansion changes `word`: it holds a comma group or a
+ * sequence, at any depth (`{a,b{}}`, `x{1..3}`), or more groups than are read.
+ * A group bash leaves as it is (`HEAD@{1}`, `{}`, `${HOME}`) does not count.
+ */
+function braceExpands(word) {
+    let form = word;
+    for (let n = 0; ; n++) {
+        if (n > MAX_BRACE_FORMS) return true;
+        const group = BRACE_INNERMOST.exec(form);
+        if (!group) return false;
+        const [whole, dollar, body] = group;
+        if (!dollar && (body.includes(',') || braceSequence(body) !== undefined)) return true;
+        form = form.slice(0, group.index) + GROUP_OPEN + body + GROUP_CLOSE + form.slice(group.index + whole.length);
+    }
+}
+
 /** True if the shell may change this word before a program sees it: a substitution, a parameter or a brace group. */
 const shellExpands = (word) => SUBSTITUTION_OR_PARAMETER.test(word) || braceExpands(word);
 
 // The command line checkCommand() is reading, for the quoting its words have lost.
 let lineCommand = '';
 
+// Private-use stand-ins for a `{`, `$` or backtick the shell takes literally.
+const MARKED = { '{': '\uE10B', $: '\uE104', '`': '\uE120' };
+const UNMARKED = Object.fromEntries(Object.entries(MARKED).map(([k, v]) => [v, k]));
+/** A word of a marked line as it reads with the stand-ins put back. */
+const unmarked = (word) => word.replace(/[\uE10B\uE104\uE120]/g, (c) => UNMARKED[c]);
+
+/**
+ * The command line with every `{`, `$` and backtick the shell takes literally
+ * (quoted, escaped, or a `{` inside double quotes not opening `${`) swapped for
+ * its stand-in, at the same length. Live characters come from the shared
+ * reader's walkExpanded(); a substitution's whole text is left as written, so
+ * its own quotes (`"$(true "'")"`) never decide what is live outside it.
+ */
+function markLiterals(command) {
+    const live = new Set();
+    const arithmetic = arithmeticAsText(command);
+    walkExpanded(command, (text, i, inDouble) => {
+        if (text !== command && text !== arithmetic) return undefined; // a comment or here-document body
+        const c = text[i];
+        let end;
+        if (c === '$' && text[i + 1] === '(') end = closeParen(text, i + 2);
+        else if (c === '`') {
+            const close = text.indexOf('`', i + 1);
+            end = close === -1 ? text.length : close + 1;
+        }
+        if (end !== undefined) {
+            for (let j = i; j < end; j++) live.add(j);
+            return end;
+        }
+        if (c === '$' || (c === '{' && (!inDouble || text[i - 1] === '$'))) live.add(i);
+        return undefined;
+    });
+    let marked = '';
+    for (let i = 0; i < command.length; i++) {
+        const c = command[i];
+        // The `$` of `$'...'` is quoting, not text: leave it for the reader.
+        const quoting = c === '$' && command[i + 1] === "'";
+        marked += c in MARKED && !live.has(i) && !quoting ? MARKED[c] : c;
+    }
+    return marked;
+}
+
 /**
  * Whether the command line holds this word's expansion syntax only as quoted or
  * escaped text (`-G 'x{1,3}'`, `--grep='$(curl'`), which the shell leaves alone.
  * The line is read again by the same tokenizer with the characters the shell
- * takes literally marked (see tokenize()), so a substitution's own quotes
- * (`"$(true "'")"`) are read as the shell reads them. A word that reading does
- * not hold (one a wrapper built) does not count as quoted, and neither does one
+ * takes literally marked (see markLiterals()). A word that reading does not
+ * hold (one a wrapper built) does not count as quoted, and neither does one
  * the line also holds unquoted.
  */
 function isQuotedText(word, command) {
-    const readings = tokenize(command, true).flat().filter((w) => unmarked(w) === word);
+    // Inside double quotes `\$` is a literal `$`, but `\` before a stand-in is
+    // kept by the reader, so a reading is matched with and without it.
+    const readings = tokenize(markLiterals(command)).flat()
+        .flatMap((w) => [w, w.replace(/\\([\uE10B\uE104\uE120])/g, '$1')])
+        .filter((w) => unmarked(w) === word);
     return readings.length > 0 && !readings.some(shellExpands);
 }
 

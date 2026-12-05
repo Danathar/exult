@@ -96,30 +96,18 @@ export function startBudget(ms) {
  * each group read as `*` (see extglobAsStar()), since after `shopt -s extglob`
  * `/usr/bin/g@(i)t` is one word that runs git. A group split by a
  * backslash-newline (`g@\<newline>(i)t`) is read once more with the pair removed.
- *
- * With `marked`, each `{`, `$` and backtick the shell takes literally (quoted,
- * escaped, or a `{` inside double quotes) is given as markedLiteral() of it,
- * so a word shows which of its expansion characters are live (see unmarked()).
  */
-export function tokenize(input, marked = false) {
-    const segments = readSegments(input, marked);
-    if (EXTGLOB_OPEN.test(input)) segments.push(...readSegments(extglobAsStar(input), marked));
+export function tokenize(input) {
+    const segments = readSegments(input);
+    if (EXTGLOB_OPEN.test(input)) segments.push(...readSegments(extglobAsStar(input)));
     // The shell drops a backslash-newline before it reads a word, so
     // `g@\<newline>(i)t` in a command string is the group `g@(i)t`.
     const joined = input.replace(/\\\n/g, '');
-    if (joined !== input && EXTGLOB_OPEN.test(joined)) segments.push(...readSegments(extglobAsStar(joined), marked));
+    if (joined !== input && EXTGLOB_OPEN.test(joined)) segments.push(...readSegments(extglobAsStar(joined)));
     const arithmetic = arithmeticAsText(input);
-    if (arithmetic !== input) segments.push(...readSegments(arithmetic, marked));
+    if (arithmetic !== input) segments.push(...readSegments(arithmetic));
     return segments;
 }
-
-// Private-use stand-ins for the `{`, `$` and backtick a marked reading takes literally.
-const MARKED = { '{': '\uE10B', $: '\uE104', '`': '\uE120' };
-const UNMARKED = Object.fromEntries(Object.entries(MARKED).map(([k, v]) => [v, k]));
-/** Text with its `{`, `$` and backticks swapped for the stand-ins of a marked reading. */
-export const markedLiteral = (text) => text.replace(/[{$`]/g, (c) => MARKED[c]);
-/** A word of a marked reading as tokenize() without `marked` gives it. */
-export const unmarked = (word) => word.replace(/[\uE10B\uE104\uE120]/g, (c) => UNMARKED[c]);
 
 /**
  * The command line with every `#` and `<<` inside a `(( ... ))` arithmetic
@@ -212,8 +200,7 @@ export function extglobAsStar(text) {
 }
 
 /** One reading of a command line as tokenize() describes it, without the extended glob reading. */
-function readSegments(input, marked = false) {
-    const literal = marked ? markedLiteral : (text) => text;
+function readSegments(input) {
     const segments = [];
     let words = [];
     let word = null; // null = no word in progress ('' = empty quoted word)
@@ -262,7 +249,7 @@ function readSegments(input, marked = false) {
         if (c === "'") {
             const end = input.indexOf("'", i + 1);
             const stop = end === -1 ? input.length : end;
-            append(literal(input.slice(i + 1, stop)));
+            append(input.slice(i + 1, stop));
             i = stop + 1;
         } else if (c === '"') {
             i++;
@@ -278,18 +265,13 @@ function readSegments(input, marked = false) {
                 }
                 if (input[i] === '\\' && i + 1 < input.length) {
                     const next = input[i + 1];
-                    if ('"\\$`'.includes(next)) {
-                        append(literal(next));
-                        i += 2;
-                        continue;
-                    } else if (next === '\n') {
+                    if ('"\\$`'.includes(next)) i++;
+                    else if (next === '\n') {
                         i += 2;
                         continue;
                     }
                 }
-                // Inside double quotes a `{` opens no brace expansion, but one after
-                // `$` still opens a parameter (`"${X}"`).
-                append(input[i] === '{' && input[i - 1] !== '$' ? literal('{') : input[i]);
+                append(input[i]);
                 i++;
             }
             i++;
@@ -297,7 +279,7 @@ function readSegments(input, marked = false) {
             if (input[i + 1] === '\n') {
                 i += 2; // line continuation
             } else {
-                append(literal(input[i + 1] ?? ''));
+                append(input[i + 1] ?? '');
                 i += 2;
             }
         } else if (c === '#' && word === null && braces === 0) {
@@ -371,7 +353,7 @@ function readSegments(input, marked = false) {
             // `$'git'` (ANSI-C quoting): the shell drops the `$` and decodes the
             // escapes, so `$'\x67it'` is `git` and `$'it\'s'` is one word.
             const { text, next } = readAnsiC(input, i + 2);
-            append(literal(text));
+            append(text);
             i = next;
         } else if (c === '$' && input[i + 1] === '"') {
             // `$"git"` (locale quoting) quotes like `"git"`: the word is `git`, not `$git`.
@@ -1152,23 +1134,6 @@ export function braceSequence(body) {
         members.push(numeric ? pad(k) : String.fromCharCode(k));
     }
     return members;
-}
-
-/**
- * True if bash's brace expansion changes `word`: it holds a comma group or a
- * sequence, at any depth (`{a,b{}}`, `x{1..3}`), or more groups than are read.
- * A group bash leaves as it is (`HEAD@{1}`, `{}`, `${HOME}`) does not count.
- */
-export function braceExpands(word) {
-    let form = word;
-    for (let n = 0; ; n++) {
-        if (n > MAX_BRACE_FORMS) return true;
-        const group = BRACE_INNERMOST.exec(form);
-        if (!group) return false;
-        const [whole, dollar, body] = group;
-        if (!dollar && (body.includes(',') || braceSequence(body) !== undefined)) return true;
-        form = form.slice(0, group.index) + KEPT_OPEN + body + KEPT_CLOSE + form.slice(group.index + whole.length);
-    }
 }
 
 /**
