@@ -308,6 +308,17 @@ const allowed = [
     'echo "$(case a in a) echo hi;; esac) done"',
     'x=$(case a in (a) echo hi;; b|c) echo no;& d) echo x;;& esac); echo "$x"',
     'echo $(echo case a in a) git push --force origin master',
+    // expansion syntax the shell takes literally in a git argument
+    "git log --oneline --grep='$(curl'",
+    "git log -G 'foo{1,3}' -- .claude/hooks/guard-bash.mjs",
+    'git log -G "foo{1,3}"',
+    'git log --grep="\\$(curl"',
+    "git log --grep='`curl`'",
+    "bash -c 'true' && git log -G 'foo{1,3}'",
+    // systemd-run with nothing this hook checks, and flatpak-spawn, which does
+    // not count as leaving the checkout
+    'systemd-run --user ls *',
+    'flatpak-spawn git log -1',
 ];
 
 const blocked = [
@@ -1155,6 +1166,14 @@ const blocked = [
     'echo $(case esac in a|esac) sudo id;; esac)',
     'echo $(case esac in a | esac) git push --force origin master;; esac)',
     'echo $(case esac in (a|esac) gh pr merge 1;; esac)',
+    // git arguments the shell expands before this hook can read them
+    'git show {HEAD,README.md}',
+    'git log "$(printf HEAD)"',
+    'git log "`printf HEAD`"',
+    "git log -G '{a,b}' {a,b}",
+    "bash -c 'git diff {a,b}'",
+    // a service does not start in this shell's directory
+    'systemd-run --user git log -1',
 ];
 
 for (const command of allowed) {

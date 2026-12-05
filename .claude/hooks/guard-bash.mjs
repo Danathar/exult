@@ -181,7 +181,7 @@ import {
     commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, fishScripts, GIT_EXEC_OPTION,
     GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, globMatches, isAssignment, KEYWORDS,
     MAX_UNLISTED_INNER, OverBudget, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv, SAFE_ENV, SHELLS, spend, startBudget,
-    tokenize, unquoted, WATCHED_ENV, WRAPPERS, wrapperTarget,
+    tokenize, unquoted, walkExpanded, WATCHED_ENV, WRAPPERS, wrapperTarget,
 } from './shell-reader.mjs';
 
 // Kept importable from here, where they were defined before the split.
@@ -635,6 +635,33 @@ function diffOperandOutside(rest, cwd) {
     return undefined;
 }
 
+// Brace-group and substitution syntax, which the shell may expand in a git argument.
+const SHELL_EXPANSION = /\{[^{}]*,[^{}]*\}|\$\(|`/;
+
+// The command line checkCommand() is reading, for the quoting its words have lost.
+let lineCommand = '';
+
+/**
+ * Whether the command line holds this word's expansion syntax only as quoted or
+ * escaped text (`-G 'x{1,3}'`, `--grep='$(curl'`), which the shell leaves alone.
+ * Each `{`, backtick and `(` after `$` that the shell takes literally is swapped
+ * for a private-use character and the line is read again. A word that reading
+ * does not hold (one a wrapper built) does not count as quoted.
+ */
+function isQuotedText(word, command) {
+    const live = new Set();
+    walkExpanded(command, (text, i, inDouble) => {
+        // Comments and here-document bodies are walked as shorter texts of their
+        // own. Inside double quotes a substitution still runs, but a brace stays.
+        if (text.length === command.length && !(inDouble && text[i] === '{')) live.add(i);
+    });
+    const masked = command.replace(/\{|`|(?<=\$)\(/g, (c, i) =>
+        live.has(c === '(' ? i - 1 : i) ? c : String.fromCharCode(0xe000 + c.charCodeAt(0)));
+    const unmask = (w) => w.replace(/[\ue000-\ue07f]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xe000));
+    const readings = tokenize(masked).flat().filter((w) => unmask(w) === word);
+    return readings.length > 0 && !readings.some((w) => SHELL_EXPANSION.test(w));
+}
+
 function checkGit(args, inlineEnv = {}, exported = {}, cwd = undefined) {
     // Walk global options to find the subcommand, vetting `-c key=value`.
     let i = 0;
@@ -684,7 +711,7 @@ function checkGit(args, inlineEnv = {}, exported = {}, cwd = undefined) {
     }
     const sub = args[i];
     const rest = args.slice(i + 1);
-    if (['diff', 'log', 'show'].includes(sub) && rest.some((a) => /\{[^{}]*,[^{}]*\}|\$\(|`/.test(a))) {
+    if (['diff', 'log', 'show'].includes(sub) && rest.some((a) => SHELL_EXPANSION.test(a) && !isQuotedText(a, lineCommand))) {
         return block('Blocked: shell-expanded git arguments cannot be checked before they are expanded. Spell the arguments out.');
     }
 
@@ -2008,7 +2035,9 @@ export function checkCommand(command, state = {}) {
         if (r) return r;
     }
     const outer = lineSubstitutions;
+    const outerCommand = lineCommand;
     lineSubstitutions = [...outer, ...substitutions];
+    lineCommand = command;
     try {
         for (const words of tokenize(command)) {
             const r = checkSegment(words, state);
@@ -2029,6 +2058,7 @@ export function checkCommand(command, state = {}) {
         }
     } finally {
         lineSubstitutions = outer;
+        lineCommand = outerCommand;
     }
     return null;
 }
