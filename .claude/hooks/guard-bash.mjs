@@ -88,11 +88,16 @@
 //     stay inside, and -L / -follow (a symlink can lead out) and -files0-from
 //     (starting points read at run time) count as leaving. Claude Code keeps
 //     the shell's directory between calls, so a session whose directory is
-//     already outside the checkout counts as having left it.
+//     already outside the checkout counts as having left it. `systemd-run`
+//     (a service starts elsewhere) and `flatpak-spawn --directory DIR` count
+//     as leaving it for the git they run.
 //   - git diff with an operand that names a file outside the checkout (an
 //     absolute path that resolves outside, a `~` word, a `..` component): when
 //     an operand is not a revision, git diff compares plain files and prints
 //     both. `git diff -- README.md` and `HEAD~1..HEAD` are fine.
+//   - A git subcommand the shell expands, and git diff|log|show with an
+//     argument the shell expands (`$X`, `$(...)`, backticks, `{a,b}`) outside
+//     quotes: the file it names cannot be checked before it is expanded.
 //   - git, node, curl/wget or a shell run through xargs: xargs appends words
 //     read at run time, so none of the argument checks here could see them.
 //   node
@@ -134,6 +139,10 @@
 //     `git log` and `make`; truncate and tee operands, dd `of=`, the files
 //     `sed -i` edits, `sort -o FILE`, and the destination of cp, install, ln
 //     and rsync, wherever their options stand (copying game data out is fine).
+//   Private configuration
+//   - A redirection to or from `.env` / `.env.*` (`> .env`, `< .env`), behind
+//     any command, and one whose last path segment the shell expands, since it
+//     could become `.env` (`2>"$LOG"`, `>$(printf .env)`, `<.en?`).
 //
 // Parsing notes: redirections (`>log`, `2>&1`, `&>f`, `<file`) end the word and
 // are not arguments. Quoted heredoc bodies are data. Wrappers (env, timeout,
@@ -177,11 +186,11 @@ import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
 // repositories that carry this guard; see shell-reader.mjs.
 import {
-    ARGUMENT_ONLY_PROGRAMS, BUDGET_MS, changesDirectory, CHDIR, COMMAND_STRING_SEPARATORS, commandNameReader,
-    commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, fishScripts, GIT_EXEC_OPTION,
-    GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, globMatches, isAssignment, KEYWORDS,
-    MAX_UNLISTED_INNER, OverBudget, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv, SAFE_ENV, SHELLS, spend, startBudget,
-    tokenize, unquoted, WATCHED_ENV, WRAPPERS, wrapperTarget,
+    ARGUMENT_ONLY_PROGRAMS, arithmeticAsText, BRACE_INNERMOST, braceForms, braceSequence, BUDGET_MS, changesDirectory, CHDIR, COMMAND_STRING_SEPARATORS, commandNameReader,
+    closeParen, commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, fishScripts, GIT_EXEC_OPTION,
+    GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, GLOB, globMatches, isAssignment, KEYWORDS,
+    MAX_BRACE_FORMS, MAX_UNLISTED_INNER, OverBudget, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv, SAFE_ENV, SHELLS, spend, startBudget,
+    tokenize, unquoted, walkExpanded, WATCHED_ENV, WRAPPERS, wrapperTarget,
 } from './shell-reader.mjs';
 
 // Kept importable from here, where they were defined before the split.
@@ -635,6 +644,93 @@ function diffOperandOutside(rest, cwd) {
     return undefined;
 }
 
+// A substitution or parameter, which the shell expands in a word (`$()` is the
+// reader's mark for an unquoted substitution).
+const SUBSTITUTION_OR_PARAMETER = /`|\$[\w({@*#?!$-]/;
+
+// Stand-ins for a group braceExpands() has read and found unchanged.
+const GROUP_OPEN = '\uE130';
+const GROUP_CLOSE = '\uE131';
+
+/**
+ * True if bash's brace expansion changes `word`: it holds a comma group or a
+ * sequence, at any depth (`{a,b{}}`, `x{1..3}`), or more groups than are read.
+ * A group bash leaves as it is (`HEAD@{1}`, `{}`, `${HOME}`) does not count.
+ */
+function braceExpands(word) {
+    let form = word;
+    for (let n = 0; ; n++) {
+        if (n > MAX_BRACE_FORMS) return true;
+        const group = BRACE_INNERMOST.exec(form);
+        if (!group) return false;
+        const [whole, dollar, body] = group;
+        if (!dollar && (body.includes(',') || braceSequence(body) !== undefined)) return true;
+        form = form.slice(0, group.index) + GROUP_OPEN + body + GROUP_CLOSE + form.slice(group.index + whole.length);
+    }
+}
+
+/** True if the shell may change this word before a program sees it: a substitution, a parameter or a brace group. */
+const shellExpands = (word) => SUBSTITUTION_OR_PARAMETER.test(word) || braceExpands(word);
+
+// Private-use stand-ins for a `{`, `$` or backtick the shell takes literally.
+const MARKED = { '{': '\uE10B', $: '\uE104', '`': '\uE120' };
+const UNMARKED = Object.fromEntries(Object.entries(MARKED).map(([k, v]) => [v, k]));
+/** A word of a marked line as it reads with the stand-ins put back. */
+const unmarked = (word) => word.replace(/[\uE10B\uE104\uE120]/g, (c) => UNMARKED[c]);
+
+/**
+ * The command line with every `{`, `$` and backtick the shell takes literally
+ * (quoted, escaped, or a `{` inside double quotes not opening `${`) swapped for
+ * its stand-in, at the same length. Live characters come from the shared
+ * reader's walkExpanded(); a substitution's whole text is left as written, so
+ * its own quotes (`"$(true "'")"`) never decide what is live outside it.
+ */
+function markLiterals(command) {
+    const live = new Set();
+    const arithmetic = arithmeticAsText(command);
+    walkExpanded(command, (text, i, inDouble) => {
+        if (text !== command && text !== arithmetic) return undefined; // a comment or here-document body
+        const c = text[i];
+        let end;
+        if (c === '$' && text[i + 1] === '(') end = closeParen(text, i + 2);
+        else if (c === '`') {
+            const close = text.indexOf('`', i + 1);
+            end = close === -1 ? text.length : close + 1;
+        }
+        if (end !== undefined) {
+            for (let j = i; j < end; j++) live.add(j);
+            return end;
+        }
+        if (c === '$' || (c === '{' && (!inDouble || text[i - 1] === '$'))) live.add(i);
+        return undefined;
+    });
+    let marked = '';
+    for (let i = 0; i < command.length; i++) {
+        const c = command[i];
+        // The `$` of `$'...'` is quoting, not text: leave it for the reader.
+        const quoting = c === '$' && command[i + 1] === "'";
+        marked += c in MARKED && !live.has(i) && !quoting ? MARKED[c] : c;
+    }
+    return marked;
+}
+
+/**
+ * Whether the command line holds this word's expansion syntax only as quoted or
+ * escaped text (`-G 'x{1,3}'`, `--grep='$(curl'`), which the shell leaves alone.
+ * The line is read again by the same tokenizer with the characters the shell
+ * takes literally marked (see markLiterals()). A word that reading does not
+ * hold (one a wrapper built) does not count as quoted, and neither does one
+ * the line also holds unquoted.
+ */
+function isQuotedText(word, command) {
+    // Inside double quotes `\$` is a literal `$`, but `\` before a stand-in is
+    // kept by the reader, so a reading is matched with and without it.
+    const readings = tokenize(markLiterals(command)).flat()
+        .flatMap((w) => [w, w.replace(/\\([\uE10B\uE104\uE120])/g, '$1')])
+        .filter((w) => unmarked(w) === word);
+    return readings.length > 0 && !readings.some(shellExpands);
+}
+
 function checkGit(args, inlineEnv = {}, exported = {}, cwd = undefined) {
     // Walk global options to find the subcommand, vetting `-c key=value`.
     let i = 0;
@@ -684,6 +780,12 @@ function checkGit(args, inlineEnv = {}, exported = {}, cwd = undefined) {
     }
     const sub = args[i];
     const rest = args.slice(i + 1);
+    // The subcommand itself (`git {diff,--no-index,a,.env}`), and the operands of
+    // the subcommands that can read or write a file outside the index.
+    const expanded = (a) => shellExpands(a) && !isQuotedText(a, lineCommand);
+    if ((sub !== undefined && expanded(sub)) || (['diff', 'log', 'show'].includes(sub) && rest.some(expanded))) {
+        return block('Blocked: shell-expanded git arguments cannot be checked before they are expanded. Spell the arguments out.');
+    }
 
     const env = { ...exported, ...inlineEnv };
     const envNames = Object.keys(env).map(baseName);
@@ -1061,6 +1163,10 @@ function substitutesDownload(text) {
 // (those of the lines it is nested in included). That can only refuse more.
 let lineSubstitutions = [];
 
+// The command line checkCommand() is reading, for the quoting its words have
+// lost. Saved and restored with lineSubstitutions around each nested line.
+let lineCommand = '';
+
 /** The word, and the word with its `$()` marks read as each substitution of the command line. */
 function substitutionReadings(word) {
     if (!word.includes('$()')) return [word];
@@ -1277,10 +1383,51 @@ const OVERWRITE_REASON =
     'would overwrite Ultima VII game data, a savegame or the user\'s Exult configuration. ' +
     'That data is copyrighted, not reproducible from this repository, and never the agent\'s to replace.';
 
-/** A writing redirection (`>`, `>>`, `>|`, `&>`, `2>`) onto game data, whatever the command. */
+const PRIVATE_CONFIG = /(?:^|\/)\.env(?:\.|$)/;
+
+/**
+ * True if a glob path segment could match `.env` or a `.env.*` name. A glob
+ * only matches a name starting with `.` when it starts with a literal `.`
+ * itself, so `*.txt` cannot reach `.env`.
+ */
+function globCouldNamePrivateConfig(segment) {
+    if (!GLOB.test(segment) || !segment.startsWith('.')) return false;
+    const prefix = segment.slice(0, segment.search(/[*?[]/));
+    return globMatches(segment, '.env') || '.env.'.startsWith(prefix) || prefix.startsWith('.env.');
+}
+
+/**
+ * True if a redirection target is, or could become, `.env` or `.env.*`: as typed,
+ * through a brace group (`.en{v..v}`) or a glob (`.en?`), or through a
+ * substitution or parameter, whose value cannot be read here. Only the last
+ * path segment names the file, so an expansion counts only when it can supply
+ * that segment (`"$LOG"`, `$(printf .env)`), not when a literal segment follows
+ * it (`"$TMPDIR/build.log"`). A `)`, `}` or backtick in the last segment may
+ * close an expansion that began before the last `/` (`$(printf /x/.env)`).
+ */
+function namesPrivateConfig(target) {
+    const last = target.slice(target.lastIndexOf('/') + 1);
+    if (SUBSTITUTION_OR_PARAMETER.test(last)) return true;
+    if (SUBSTITUTION_OR_PARAMETER.test(target) && /[)}]/.test(last)) return true;
+    const forms = braceForms(target);
+    return forms === null || forms.some((f) => PRIVATE_CONFIG.test(f) || globCouldNamePrivateConfig(f.split('/').pop()));
+}
+
+/**
+ * A writing redirection (`>`, `>>`, `>|`, `&>`, `2>`), whatever the command, onto
+ * a target that is or could become private configuration (.env), or onto game data.
+ */
 function checkRedirectTargets(outs) {
+    const secret = (outs ?? []).find(namesPrivateConfig);
+    if (secret !== undefined) return block(`Blocked: a redirection to \`${secret}\` can overwrite private configuration (.env), or its target cannot be read before the shell expands it.`);
     const hit = (outs ?? []).flatMap(substitutionReadings).find(namesGameData);
     return hit === undefined ? null : block(`Blocked: a redirection to \`${hit}\` ${OVERWRITE_REASON}`);
+}
+
+/** A reading redirection (`<`) from a source that is or could become private configuration (.env). */
+function checkRedirectSource(stdinFrom) {
+    if (stdinFrom === undefined || !namesPrivateConfig(stdinFrom)) return null;
+    return block(`Blocked: a redirection from \`${stdinFrom}\` can expose private configuration (.env), or its source cannot be read before the shell expands it.`);
 }
 
 const OVERWRITERS = new Set(['truncate', 'tee', 'cp', 'install', 'ln', 'rsync', 'dd', 'sed', 'sort']);
@@ -1654,7 +1801,7 @@ function checkUnlistedProgram(w, inlineEnv, state) {
 function checkSegment(words, state) {
     spend();
     const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
-    const redirected = checkRedirectTargets(words.outs);
+    const redirected = checkRedirectSource(stdinFrom) ?? checkRedirectTargets(words.outs);
     if (redirected) return redirected;
     let w = words.slice();
     const inlineEnv = {};
@@ -1971,9 +2118,14 @@ function checkSegment(words, state) {
         return checkCommand(args.join(' '), nested());
     }
     if (cmd === 'systemd-run' || cmd === 'flatpak-spawn') {
-        // They run a command outside this shell's state: look through to it.
+        // A service does not inherit this shell's directory or settings env.
         const at = args.findIndex((a) => ANALYSED.has(basename(a)) || PRIVILEGE.has(basename(a)));
-        return at === -1 ? null : checkSegment(args.slice(at), Object.create(state));
+        if (at === -1) return null;
+        const child = Object.create(state);
+        // flatpak-spawn starts in this directory unless --directory names another.
+        if (cmd === 'systemd-run') child.leftCheckout = 'systemd-run';
+        else if (args.slice(0, at).some((a) => /^--directory(?:=|$)/.test(a))) child.leftCheckout = 'flatpak-spawn --directory';
+        return checkSegment(args.slice(at), child);
     }
     return checkUnlistedProgram(w, inlineEnv, nested);
 }
@@ -1997,7 +2149,9 @@ export function checkCommand(command, state = {}) {
         if (r) return r;
     }
     const outer = lineSubstitutions;
+    const outerCommand = lineCommand;
     lineSubstitutions = [...outer, ...substitutions];
+    lineCommand = command;
     try {
         for (const words of tokenize(command)) {
             const r = checkSegment(words, state);
@@ -2018,6 +2172,7 @@ export function checkCommand(command, state = {}) {
         }
     } finally {
         lineSubstitutions = outer;
+        lineCommand = outerCommand;
     }
     return null;
 }

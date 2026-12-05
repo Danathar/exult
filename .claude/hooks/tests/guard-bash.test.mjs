@@ -308,6 +308,38 @@ const allowed = [
     'echo "$(case a in a) echo hi;; esac) done"',
     'x=$(case a in (a) echo hi;; b|c) echo no;& d) echo x;;& esac); echo "$x"',
     'echo $(echo case a in a) git push --force origin master',
+    // expansion syntax the shell takes literally in a git argument
+    "git log --oneline --grep='$(curl'",
+    "git log -G 'foo{1,3}' -- .claude/hooks/guard-bash.mjs",
+    'git log -G "foo{1,3}"',
+    'git log --grep="\\$(curl"',
+    "git log --grep='`curl`'",
+    "bash -c 'true' && git log -G 'foo{1,3}'",
+    // systemd-run with nothing this hook checks, and flatpak-spawn, which does
+    // not count as leaving the checkout
+    'systemd-run --user ls *',
+    'flatpak-spawn git log -1',
+    // a group bash leaves as it is, and expansion syntax quoted after a substitution's own quotes
+    'git log -1 HEAD@{1}',
+    'git diff HEAD@{1} HEAD',
+    'git status "$(true "\'")"; git log -G \'x{1,2}\'',
+    'git log -G "\\${X}"',
+    'git log --grep="\\`id\\`"',
+    // redirections that cannot reach .env
+    'git log -1 > out.log',
+    'git diff 2>/dev/null',
+    // a parameter before a literal last segment, and a glob without a leading dot
+    'cmake --build build > "$TMPDIR/build.log" 2>&1',
+    'git log -1 > ${TMPDIR}/out.log',
+    'ls > *.txt',
+    'echo x > /tmp/*.log',
+    // no more brace groups than are read, and a brace group or backtick in a comment
+    `git diff x${'{}'.repeat(32)}`,
+    'git log -1 # {a,b}',
+    "git log -G 'x{1,2}' # {a,b}",
+    'git log -1 # `',
+    // a comment's own index does not mark the line's quoted text live
+    "git log -G '{a,b}' # 123456789${",
 ];
 
 const blocked = [
@@ -1155,6 +1187,49 @@ const blocked = [
     'echo $(case esac in a|esac) sudo id;; esac)',
     'echo $(case esac in a | esac) git push --force origin master;; esac)',
     'echo $(case esac in (a|esac) gh pr merge 1;; esac)',
+    // git arguments the shell expands before this hook can read them
+    'git show {HEAD,README.md}',
+    'git log "$(printf HEAD)"',
+    'git log "`printf HEAD`"',
+    "git log -G '{a,b}' {a,b}",
+    "bash -c 'git diff {a,b}'",
+    // a service does not start in this shell's directory
+    'systemd-run --user git log -1',
+    // a quote inside an earlier substitution does not hide a live brace group
+    'git status "$(true "\'")"; git diff {--no-index,notes.txt,.env}',
+    // nested and sequence groups, and a group in the subcommand
+    'git diff {--no-index,--src-prefix=x{}} notes.txt .env',
+    'git diff --no-inde{x..x} notes.txt .env',
+    'git diff {--output=.env,--src-prefix=x{}}',
+    'git {diff,--no-index,notes.txt,.env}',
+    // a parameter can hold an option
+    'git diff $X notes.txt .env',
+    'git diff "${X}" notes.txt .env',
+    // a redirection to or from .env through a substitution, a glob or a group
+    'git log --stdin <"$(printf .env)"',
+    'git log --stdin <`printf .env`',
+    'git diff HEAD >"$(printf .env)"',
+    'git status < .en?',
+    'git log -1 > .en?',
+    'git log -1 > .en{v..v}',
+    'cat < .en?',
+    // the last segment comes from, or may come from, an expansion
+    'make 2>"$LOG"',
+    'git log -1 > "$X/.env"',
+    'git log -1 > $X/.en?',
+    'git log -1 > "$(printf /tmp/.env)"',
+    'git log -1 > `printf /tmp/.env`',
+    'git log -1 > "${X:-/tmp/.env}"',
+    // more brace groups than are read, and an unclosed backtick
+    `git diff x${'{}'.repeat(33)}`,
+    'git log -1 `',
+    'git log -1 "`" {a,b}',
+    // a live group the line reads only as a here-document body, or only outside arithmetic
+    "(( x = 1 <<E ))\ngit log -G '{a,b}' {a,b}\nE",
+    "(( echo # ' ))\ngit log -1 {a,b} # '",
+    // flatpak-spawn --directory starts the command outside the checkout
+    'flatpak-spawn --directory=/tmp git diff -- x .env',
+    'flatpak-spawn --directory /tmp git diff -- x .env',
 ];
 
 for (const command of allowed) {
