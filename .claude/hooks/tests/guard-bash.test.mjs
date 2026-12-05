@@ -319,6 +319,15 @@ const allowed = [
     // not count as leaving the checkout
     'systemd-run --user ls *',
     'flatpak-spawn git log -1',
+    // a group bash leaves as it is, and expansion syntax quoted after a substitution's own quotes
+    'git log -1 HEAD@{1}',
+    'git diff HEAD@{1} HEAD',
+    'git status "$(true "\'")"; git log -G \'x{1,2}\'',
+    'git log -G "\\${X}"',
+    'git log --grep="\\`id\\`"',
+    // redirections that cannot reach .env
+    'git log -1 > out.log',
+    'git diff 2>/dev/null',
 ];
 
 const blocked = [
@@ -1174,6 +1183,27 @@ const blocked = [
     "bash -c 'git diff {a,b}'",
     // a service does not start in this shell's directory
     'systemd-run --user git log -1',
+    // a quote inside an earlier substitution does not hide a live brace group
+    'git status "$(true "\'")"; git diff {--no-index,notes.txt,.env}',
+    // nested and sequence groups, and a group in the subcommand
+    'git diff {--no-index,--src-prefix=x{}} notes.txt .env',
+    'git diff --no-inde{x..x} notes.txt .env',
+    'git diff {--output=.env,--src-prefix=x{}}',
+    'git {diff,--no-index,notes.txt,.env}',
+    // a parameter can hold an option
+    'git diff $X notes.txt .env',
+    'git diff "${X}" notes.txt .env',
+    // a redirection to or from .env through a substitution, a glob or a group
+    'git log --stdin <"$(printf .env)"',
+    'git log --stdin <`printf .env`',
+    'git diff HEAD >"$(printf .env)"',
+    'git status < .en?',
+    'git log -1 > .en?',
+    'git log -1 > .en{v..v}',
+    'cat < .en?',
+    // flatpak-spawn --directory starts the command outside the checkout
+    'flatpak-spawn --directory=/tmp git diff -- x .env',
+    'flatpak-spawn --directory /tmp git diff -- x .env',
 ];
 
 for (const command of allowed) {

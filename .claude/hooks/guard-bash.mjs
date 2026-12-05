@@ -177,11 +177,11 @@ import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
 // repositories that carry this guard; see shell-reader.mjs.
 import {
-    ARGUMENT_ONLY_PROGRAMS, BUDGET_MS, changesDirectory, CHDIR, COMMAND_STRING_SEPARATORS, commandNameReader,
+    ARGUMENT_ONLY_PROGRAMS, braceExpands, braceForms, BUDGET_MS, changesDirectory, CHDIR, COMMAND_STRING_SEPARATORS, commandNameReader,
     commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, fishScripts, GIT_EXEC_OPTION,
-    GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, globMatches, isAssignment, KEYWORDS,
+    GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, GLOB, globMatches, isAssignment, KEYWORDS,
     MAX_UNLISTED_INNER, OverBudget, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv, SAFE_ENV, SHELLS, spend, startBudget,
-    tokenize, unquoted, walkExpanded, WATCHED_ENV, WRAPPERS, wrapperTarget,
+    tokenize, unmarked, unquoted, WATCHED_ENV, WRAPPERS, wrapperTarget,
 } from './shell-reader.mjs';
 
 // Kept importable from here, where they were defined before the split.
@@ -635,8 +635,12 @@ function diffOperandOutside(rest, cwd) {
     return undefined;
 }
 
-// Brace-group and substitution syntax, which the shell may expand in a git argument.
-const SHELL_EXPANSION = /\{[^{}]*,[^{}]*\}|\$\(|`/;
+// A substitution or parameter, which the shell expands in a word (`$()` is the
+// reader's mark for an unquoted substitution).
+const SUBSTITUTION_OR_PARAMETER = /`|\$[\w({@*#?!$-]/;
+
+/** True if the shell may change this word before a program sees it: a substitution, a parameter or a brace group. */
+const shellExpands = (word) => SUBSTITUTION_OR_PARAMETER.test(word) || braceExpands(word);
 
 // The command line checkCommand() is reading, for the quoting its words have lost.
 let lineCommand = '';
@@ -644,22 +648,15 @@ let lineCommand = '';
 /**
  * Whether the command line holds this word's expansion syntax only as quoted or
  * escaped text (`-G 'x{1,3}'`, `--grep='$(curl'`), which the shell leaves alone.
- * Each `{`, backtick and `(` after `$` that the shell takes literally is swapped
- * for a private-use character and the line is read again. A word that reading
- * does not hold (one a wrapper built) does not count as quoted.
+ * The line is read again by the same tokenizer with the characters the shell
+ * takes literally marked (see tokenize()), so a substitution's own quotes
+ * (`"$(true "'")"`) are read as the shell reads them. A word that reading does
+ * not hold (one a wrapper built) does not count as quoted, and neither does one
+ * the line also holds unquoted.
  */
 function isQuotedText(word, command) {
-    const live = new Set();
-    walkExpanded(command, (text, i, inDouble) => {
-        // Comments and here-document bodies are walked as shorter texts of their
-        // own. Inside double quotes a substitution still runs, but a brace stays.
-        if (text.length === command.length && !(inDouble && text[i] === '{')) live.add(i);
-    });
-    const masked = command.replace(/\{|`|(?<=\$)\(/g, (c, i) =>
-        live.has(c === '(' ? i - 1 : i) ? c : String.fromCharCode(0xe000 + c.charCodeAt(0)));
-    const unmask = (w) => w.replace(/[\ue000-\ue07f]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xe000));
-    const readings = tokenize(masked).flat().filter((w) => unmask(w) === word);
-    return readings.length > 0 && !readings.some((w) => SHELL_EXPANSION.test(w));
+    const readings = tokenize(command, true).flat().filter((w) => unmarked(w) === word);
+    return readings.length > 0 && !readings.some(shellExpands);
 }
 
 function checkGit(args, inlineEnv = {}, exported = {}, cwd = undefined) {
@@ -711,7 +708,10 @@ function checkGit(args, inlineEnv = {}, exported = {}, cwd = undefined) {
     }
     const sub = args[i];
     const rest = args.slice(i + 1);
-    if (['diff', 'log', 'show'].includes(sub) && rest.some((a) => SHELL_EXPANSION.test(a) && !isQuotedText(a, lineCommand))) {
+    // The subcommand itself (`git {diff,--no-index,a,.env}`), and the operands of
+    // the subcommands that can read or write a file outside the index.
+    const expanded = (a) => shellExpands(a) && !isQuotedText(a, lineCommand);
+    if ((sub !== undefined && expanded(sub)) || (['diff', 'log', 'show'].includes(sub) && rest.some(expanded))) {
         return block('Blocked: shell-expanded git arguments cannot be checked before they are expanded. Spell the arguments out.');
     }
 
@@ -1307,10 +1307,30 @@ const OVERWRITE_REASON =
     'would overwrite Ultima VII game data, a savegame or the user\'s Exult configuration. ' +
     'That data is copyrighted, not reproducible from this repository, and never the agent\'s to replace.';
 
+const PRIVATE_CONFIG = /(?:^|\/)\.env(?:\.|$)/;
+
+/** True if a glob path segment could match `.env` or a `.env.*` name. */
+function globCouldNamePrivateConfig(segment) {
+    if (!GLOB.test(segment)) return false;
+    const prefix = segment.slice(0, segment.search(/[*?[]/));
+    return globMatches(segment, '.env') || '.env.'.startsWith(prefix) || prefix.startsWith('.env.');
+}
+
+/**
+ * True if a redirection target is, or could become, `.env` or `.env.*`: as typed,
+ * through a brace group (`.en{v..v}`) or a glob (`.en?`), or through a
+ * substitution or parameter, whose value cannot be read here.
+ */
+function namesPrivateConfig(target) {
+    if (SUBSTITUTION_OR_PARAMETER.test(target)) return true;
+    const forms = braceForms(target);
+    return forms === null || forms.some((f) => PRIVATE_CONFIG.test(f) || globCouldNamePrivateConfig(f.split('/').pop()));
+}
+
 /** A writing redirection (`>`, `>>`, `>|`, `&>`, `2>`) onto game data, whatever the command. */
 function checkRedirectTargets(outs) {
-    const secret = (outs ?? []).find((target) => /(?:^|\/)\.env(?:\.|$)/.test(target));
-    if (secret !== undefined) return block(`Blocked: a redirection to \`${secret}\` can overwrite private configuration.`);
+    const secret = (outs ?? []).find(namesPrivateConfig);
+    if (secret !== undefined) return block(`Blocked: a redirection to \`${secret}\` can overwrite private configuration (.env), or its target cannot be read before the shell expands it.`);
     const hit = (outs ?? []).flatMap(substitutionReadings).find(namesGameData);
     return hit === undefined ? null : block(`Blocked: a redirection to \`${hit}\` ${OVERWRITE_REASON}`);
 }
@@ -1687,8 +1707,8 @@ function checkSegment(words, state) {
     spend();
     const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
     const redirected = checkRedirectTargets(words.outs);
-    if (stdinFrom !== undefined && /(?:^|\/)\.env(?:\.|$)/.test(stdinFrom)) {
-        return block(`Blocked: a redirection from \`${stdinFrom}\` can expose private configuration.`);
+    if (stdinFrom !== undefined && namesPrivateConfig(stdinFrom)) {
+        return block(`Blocked: a redirection from \`${stdinFrom}\` can expose private configuration (.env), or its source cannot be read before the shell expands it.`);
     }
     if (redirected) return redirected;
     let w = words.slice();
@@ -2010,7 +2030,9 @@ function checkSegment(words, state) {
         const at = args.findIndex((a) => ANALYSED.has(basename(a)) || PRIVILEGE.has(basename(a)));
         if (at === -1) return null;
         const child = Object.create(state);
+        // flatpak-spawn starts in this directory unless --directory names another.
         if (cmd === 'systemd-run') child.leftCheckout = 'systemd-run';
+        else if (args.slice(0, at).some((a) => /^--directory(?:=|$)/.test(a))) child.leftCheckout = 'flatpak-spawn --directory';
         return checkSegment(args.slice(at), child);
     }
     return checkUnlistedProgram(w, inlineEnv, nested);
