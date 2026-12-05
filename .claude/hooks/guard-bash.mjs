@@ -684,6 +684,9 @@ function checkGit(args, inlineEnv = {}, exported = {}, cwd = undefined) {
     }
     const sub = args[i];
     const rest = args.slice(i + 1);
+    if (['diff', 'log', 'show'].includes(sub) && rest.some((a) => /\{[^{}]*,[^{}]*\}|\$\(|`/.test(a))) {
+        return block('Blocked: shell-expanded git arguments cannot be checked before they are expanded. Spell the arguments out.');
+    }
 
     const env = { ...exported, ...inlineEnv };
     const envNames = Object.keys(env).map(baseName);
@@ -1279,6 +1282,8 @@ const OVERWRITE_REASON =
 
 /** A writing redirection (`>`, `>>`, `>|`, `&>`, `2>`) onto game data, whatever the command. */
 function checkRedirectTargets(outs) {
+    const secret = (outs ?? []).find((target) => /(?:^|\/)\.env(?:\.|$)/.test(target));
+    if (secret !== undefined) return block(`Blocked: a redirection to \`${secret}\` can overwrite private configuration.`);
     const hit = (outs ?? []).flatMap(substitutionReadings).find(namesGameData);
     return hit === undefined ? null : block(`Blocked: a redirection to \`${hit}\` ${OVERWRITE_REASON}`);
 }
@@ -1655,6 +1660,9 @@ function checkSegment(words, state) {
     spend();
     const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
     const redirected = checkRedirectTargets(words.outs);
+    if (stdinFrom !== undefined && /(?:^|\/)\.env(?:\.|$)/.test(stdinFrom)) {
+        return block(`Blocked: a redirection from \`${stdinFrom}\` can expose private configuration.`);
+    }
     if (redirected) return redirected;
     let w = words.slice();
     const inlineEnv = {};
@@ -1971,9 +1979,12 @@ function checkSegment(words, state) {
         return checkCommand(args.join(' '), nested());
     }
     if (cmd === 'systemd-run' || cmd === 'flatpak-spawn') {
-        // They run a command outside this shell's state: look through to it.
+        // A service does not inherit this shell's directory or settings env.
         const at = args.findIndex((a) => ANALYSED.has(basename(a)) || PRIVILEGE.has(basename(a)));
-        return at === -1 ? null : checkSegment(args.slice(at), Object.create(state));
+        if (at === -1) return null;
+        const child = Object.create(state);
+        if (cmd === 'systemd-run') child.leftCheckout = 'systemd-run';
+        return checkSegment(args.slice(at), child);
     }
     return checkUnlistedProgram(w, inlineEnv, nested);
 }
