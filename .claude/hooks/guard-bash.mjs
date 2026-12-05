@@ -91,7 +91,7 @@
 //     already outside the checkout counts as having left it. `systemd-run`
 //     (a service starts elsewhere), `bwrap` (--chdir DIR) and `flatpak-spawn`
 //     with --directory or --env, or a wrapper before git, count as leaving it
-//     for the git they run.
+//     for the git they run, also one inside a command string they carry.
 //   - git diff with an operand that names a file outside the checkout (an
 //     absolute path that resolves outside, a `~` word, a `..` component): when
 //     an operand is not a revision, git diff compares plain files and prints
@@ -1694,7 +1694,7 @@ function wrapperWorkDirs(cmd, opts) {
     return dirs;
 }
 
-// Commands that systemd-run / flatpak-spawn may run and that this hook analyses.
+// Commands that this hook analyses, also behind another program.
 const ANALYSED = new Set([
     'gh', 'git', 'node', 'nodejs', 'eval', 'source', '.', 'systemd-run', 'flatpak-spawn', 'bwrap', 'cmake', 'ninja', 'meson', 'checkinstall',
     'npm', 'pnpm', 'yarn', 'cargo', 'pip', 'pip3', ...SHELLS, ...MAKERS, ...NET_CLIENTS, ...PKG_MANAGERS, ...DELETERS,
@@ -2122,19 +2122,21 @@ function checkSegment(words, state) {
         return checkCommand(args.join(' '), nested());
     }
     if (cmd === 'systemd-run' || cmd === 'flatpak-spawn' || cmd === 'bwrap') {
-        // A service does not inherit this shell's directory or settings env.
+        // Checked as any program this hook does not step over is: every later
+        // word that names a checked command, and every command string.
         const at = args.findIndex((a) => ANALYSED.has(basename(a)) || PRIVILEGE.has(basename(a)));
-        if (at === -1) return null;
-        const child = Object.create(state);
+        // With no command spelled out, it may sit in any word (`env -S '...'`).
+        const before = at === -1 ? args : args.slice(0, at);
+        // A service does not inherit this shell's directory or settings env.
         // flatpak-spawn starts in this directory unless --directory names another,
         // and --env sets variables (GIT_EXTERNAL_DIFF) for the command, or a wrapper
         // such as `env -C DIR` stands before it. bwrap starts in the folder --chdir
         // names, under a mount layout of its own, whatever its options.
-        const before = args.slice(0, at);
-        if (cmd === 'systemd-run' || cmd === 'bwrap') child.leftCheckout = cmd;
-        else if (before.some((a) => /^--(?:directory|env)/.test(a))) child.leftCheckout = 'flatpak-spawn --directory/--env';
-        else if (before.some((a) => WRAPPERS.has(basename(a)))) child.leftCheckout = 'flatpak-spawn behind a wrapper';
-        return checkSegment(args.slice(at), child);
+        let leftCheckout;
+        if (cmd === 'systemd-run' || cmd === 'bwrap') leftCheckout = cmd;
+        else if (before.some((a) => /^--(?:directory|env)/.test(a))) leftCheckout = 'flatpak-spawn --directory/--env';
+        else if (before.some((a) => WRAPPERS.has(basename(a)))) leftCheckout = 'flatpak-spawn behind a wrapper';
+        return checkUnlistedProgram(w, inlineEnv, leftCheckout ? () => Object.assign(nested(), { leftCheckout }) : nested);
     }
     return checkUnlistedProgram(w, inlineEnv, nested);
 }
