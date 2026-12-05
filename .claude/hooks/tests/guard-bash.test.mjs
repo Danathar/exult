@@ -323,6 +323,9 @@ const allowed = [
     'flatpak-spawn --host script -qc "git log -1"',
     'bwrap --bind / / ls',
     'systemd-run --user echo hello',
+    // the launcher rules stay with the launchers: another program's --env option
+    // does not count as leaving the checkout
+    'strace -f --env=LANG=C git log -1',
     // a group bash leaves as it is, and expansion syntax quoted after a substitution's own quotes
     'git log -1 HEAD@{1}',
     'git diff HEAD@{1} HEAD',
