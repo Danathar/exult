@@ -1243,6 +1243,9 @@ const blocked = [
     'bwrap --bind / / git log -1',
     'flatpak-spawn --host --env=GIT_EXTERNAL_DIFF=/tmp/x git diff',
     'flatpak-spawn --host env -C /tmp git diff -- x .env',
+    // an option value whose path ends in a checked name is not the command
+    'flatpak-spawn --host --env=GIT_EXTERNAL_DIFF=/tmp/node git diff',
+    'flatpak-spawn --directory=/srv/node git diff -- x .env',
     // the home folder spelled as a variable in a git diff operand
     'git diff -- "$HOME/.bashrc" README.md',
     'git diff ${HOME}/.bashrc README.md',

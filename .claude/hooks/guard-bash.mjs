@@ -2124,7 +2124,9 @@ function checkSegment(words, state) {
     if (cmd === 'systemd-run' || cmd === 'flatpak-spawn' || cmd === 'bwrap') {
         // Checked as any program this hook does not step over is: every later
         // word that names a checked command, and every command string.
-        const at = args.findIndex((a) => ANALYSED.has(basename(a)) || PRIVILEGE.has(basename(a)));
+        // An option is never the command, even when its value's path ends in a checked
+        // name (`--env=GIT_EXTERNAL_DIFF=/tmp/node`).
+        const at = args.findIndex((a) => !a.startsWith('-') && (ANALYSED.has(basename(a)) || PRIVILEGE.has(basename(a))));
         // With no command spelled out, it may sit in any word (`env -S '...'`).
         const before = at === -1 ? args : args.slice(0, at);
         // A service does not inherit this shell's directory or settings env.
