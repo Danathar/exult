@@ -88,11 +88,16 @@
 //     stay inside, and -L / -follow (a symlink can lead out) and -files0-from
 //     (starting points read at run time) count as leaving. Claude Code keeps
 //     the shell's directory between calls, so a session whose directory is
-//     already outside the checkout counts as having left it.
+//     already outside the checkout counts as having left it. `systemd-run`
+//     (a service starts elsewhere) and `flatpak-spawn --directory DIR` count
+//     as leaving it for the git they run.
 //   - git diff with an operand that names a file outside the checkout (an
 //     absolute path that resolves outside, a `~` word, a `..` component): when
 //     an operand is not a revision, git diff compares plain files and prints
 //     both. `git diff -- README.md` and `HEAD~1..HEAD` are fine.
+//   - A git subcommand the shell expands, and git diff|log|show with an
+//     argument the shell expands (`$X`, `$(...)`, backticks, `{a,b}`) outside
+//     quotes: the file it names cannot be checked before it is expanded.
 //   - git, node, curl/wget or a shell run through xargs: xargs appends words
 //     read at run time, so none of the argument checks here could see them.
 //   node
@@ -134,6 +139,10 @@
 //     `git log` and `make`; truncate and tee operands, dd `of=`, the files
 //     `sed -i` edits, `sort -o FILE`, and the destination of cp, install, ln
 //     and rsync, wherever their options stand (copying game data out is fine).
+//   Private configuration
+//   - A redirection to or from `.env` / `.env.*` (`> .env`, `< .env`), behind
+//     any command, and one whose last path segment the shell expands, since it
+//     could become `.env` (`2>"$LOG"`, `>$(printf .env)`, `<.en?`).
 //
 // Parsing notes: redirections (`>log`, `2>&1`, `&>f`, `<file`) end the word and
 // are not arguments. Quoted heredoc bodies are data. Wrappers (env, timeout,
@@ -663,9 +672,6 @@ function braceExpands(word) {
 /** True if the shell may change this word before a program sees it: a substitution, a parameter or a brace group. */
 const shellExpands = (word) => SUBSTITUTION_OR_PARAMETER.test(word) || braceExpands(word);
 
-// The command line checkCommand() is reading, for the quoting its words have lost.
-let lineCommand = '';
-
 // Private-use stand-ins for a `{`, `$` or backtick the shell takes literally.
 const MARKED = { '{': '\uE10B', $: '\uE104', '`': '\uE120' };
 const UNMARKED = Object.fromEntries(Object.entries(MARKED).map(([k, v]) => [v, k]));
@@ -1157,6 +1163,10 @@ function substitutesDownload(text) {
 // (those of the lines it is nested in included). That can only refuse more.
 let lineSubstitutions = [];
 
+// The command line checkCommand() is reading, for the quoting its words have
+// lost. Saved and restored with lineSubstitutions around each nested line.
+let lineCommand = '';
+
 /** The word, and the word with its `$()` marks read as each substitution of the command line. */
 function substitutionReadings(word) {
     if (!word.includes('$()')) return [word];
@@ -1403,12 +1413,21 @@ function namesPrivateConfig(target) {
     return forms === null || forms.some((f) => PRIVATE_CONFIG.test(f) || globCouldNamePrivateConfig(f.split('/').pop()));
 }
 
-/** A writing redirection (`>`, `>>`, `>|`, `&>`, `2>`) onto game data, whatever the command. */
+/**
+ * A writing redirection (`>`, `>>`, `>|`, `&>`, `2>`), whatever the command, onto
+ * a target that is or could become private configuration (.env), or onto game data.
+ */
 function checkRedirectTargets(outs) {
     const secret = (outs ?? []).find(namesPrivateConfig);
     if (secret !== undefined) return block(`Blocked: a redirection to \`${secret}\` can overwrite private configuration (.env), or its target cannot be read before the shell expands it.`);
     const hit = (outs ?? []).flatMap(substitutionReadings).find(namesGameData);
     return hit === undefined ? null : block(`Blocked: a redirection to \`${hit}\` ${OVERWRITE_REASON}`);
+}
+
+/** A reading redirection (`<`) from a source that is or could become private configuration (.env). */
+function checkRedirectSource(stdinFrom) {
+    if (stdinFrom === undefined || !namesPrivateConfig(stdinFrom)) return null;
+    return block(`Blocked: a redirection from \`${stdinFrom}\` can expose private configuration (.env), or its source cannot be read before the shell expands it.`);
 }
 
 const OVERWRITERS = new Set(['truncate', 'tee', 'cp', 'install', 'ln', 'rsync', 'dd', 'sed', 'sort']);
@@ -1782,10 +1801,7 @@ function checkUnlistedProgram(w, inlineEnv, state) {
 function checkSegment(words, state) {
     spend();
     const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
-    const redirected = checkRedirectTargets(words.outs);
-    if (stdinFrom !== undefined && namesPrivateConfig(stdinFrom)) {
-        return block(`Blocked: a redirection from \`${stdinFrom}\` can expose private configuration (.env), or its source cannot be read before the shell expands it.`);
-    }
+    const redirected = checkRedirectSource(stdinFrom) ?? checkRedirectTargets(words.outs);
     if (redirected) return redirected;
     let w = words.slice();
     const inlineEnv = {};

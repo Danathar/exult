@@ -29,7 +29,8 @@ const corpus = JSON.parse(raw.toString('utf8'));
 
 const OVER_REFUSED = new Set([]);
 
-// The command prefix each wildcard Bash(...) allow rule covers. The fleet
+// The command prefix each wildcard Bash(...) allow or ask rule covers (an ask
+// rule still lets the command run once approved). The fleet
 // spells a prefix rule three ways (`git diff:*`, `git diff *`, `git diff*`);
 // a rule with no wildcard allows one exact command and covers no prefix.
 function allowPrefixes(config) {
