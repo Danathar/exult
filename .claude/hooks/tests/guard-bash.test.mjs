@@ -328,6 +328,18 @@ const allowed = [
     // redirections that cannot reach .env
     'git log -1 > out.log',
     'git diff 2>/dev/null',
+    // a parameter before a literal last segment, and a glob without a leading dot
+    'cmake --build build > "$TMPDIR/build.log" 2>&1',
+    'git log -1 > ${TMPDIR}/out.log',
+    'ls > *.txt',
+    'echo x > /tmp/*.log',
+    // no more brace groups than are read, and a brace group or backtick in a comment
+    `git diff x${'{}'.repeat(32)}`,
+    'git log -1 # {a,b}',
+    "git log -G 'x{1,2}' # {a,b}",
+    'git log -1 # `',
+    // a comment's own index does not mark the line's quoted text live
+    "git log -G '{a,b}' # 123456789${",
 ];
 
 const blocked = [
@@ -1201,6 +1213,20 @@ const blocked = [
     'git log -1 > .en?',
     'git log -1 > .en{v..v}',
     'cat < .en?',
+    // the last segment comes from, or may come from, an expansion
+    'make 2>"$LOG"',
+    'git log -1 > "$X/.env"',
+    'git log -1 > $X/.en?',
+    'git log -1 > "$(printf /tmp/.env)"',
+    'git log -1 > `printf /tmp/.env`',
+    'git log -1 > "${X:-/tmp/.env}"',
+    // more brace groups than are read, and an unclosed backtick
+    `git diff x${'{}'.repeat(33)}`,
+    'git log -1 `',
+    'git log -1 "`" {a,b}',
+    // a live group the line reads only as a here-document body, or only outside arithmetic
+    "(( x = 1 <<E ))\ngit log -G '{a,b}' {a,b}\nE",
+    "(( echo # ' ))\ngit log -1 {a,b} # '",
     // flatpak-spawn --directory starts the command outside the checkout
     'flatpak-spawn --directory=/tmp git diff -- x .env',
     'flatpak-spawn --directory /tmp git diff -- x .env',

@@ -1375,9 +1375,13 @@ const OVERWRITE_REASON =
 
 const PRIVATE_CONFIG = /(?:^|\/)\.env(?:\.|$)/;
 
-/** True if a glob path segment could match `.env` or a `.env.*` name. */
+/**
+ * True if a glob path segment could match `.env` or a `.env.*` name. A glob
+ * only matches a name starting with `.` when it starts with a literal `.`
+ * itself, so `*.txt` cannot reach `.env`.
+ */
 function globCouldNamePrivateConfig(segment) {
-    if (!GLOB.test(segment)) return false;
+    if (!GLOB.test(segment) || !segment.startsWith('.')) return false;
     const prefix = segment.slice(0, segment.search(/[*?[]/));
     return globMatches(segment, '.env') || '.env.'.startsWith(prefix) || prefix.startsWith('.env.');
 }
@@ -1385,10 +1389,16 @@ function globCouldNamePrivateConfig(segment) {
 /**
  * True if a redirection target is, or could become, `.env` or `.env.*`: as typed,
  * through a brace group (`.en{v..v}`) or a glob (`.en?`), or through a
- * substitution or parameter, whose value cannot be read here.
+ * substitution or parameter, whose value cannot be read here. Only the last
+ * path segment names the file, so an expansion counts only when it can supply
+ * that segment (`"$LOG"`, `$(printf .env)`), not when a literal segment follows
+ * it (`"$TMPDIR/build.log"`). A `)`, `}` or backtick in the last segment may
+ * close an expansion that began before the last `/` (`$(printf /x/.env)`).
  */
 function namesPrivateConfig(target) {
-    if (SUBSTITUTION_OR_PARAMETER.test(target)) return true;
+    const last = target.slice(target.lastIndexOf('/') + 1);
+    if (SUBSTITUTION_OR_PARAMETER.test(last)) return true;
+    if (SUBSTITUTION_OR_PARAMETER.test(target) && /[)}]/.test(last)) return true;
     const forms = braceForms(target);
     return forms === null || forms.some((f) => PRIVATE_CONFIG.test(f) || globCouldNamePrivateConfig(f.split('/').pop()));
 }
