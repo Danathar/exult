@@ -1230,6 +1230,15 @@ const blocked = [
     // flatpak-spawn --directory starts the command outside the checkout
     'flatpak-spawn --directory=/tmp git diff -- x .env',
     'flatpak-spawn --directory /tmp git diff -- x .env',
+    // bwrap --chdir, flatpak-spawn --env and a wrapper behind flatpak-spawn
+    'bwrap --bind / / --chdir /tmp git diff -- x .env',
+    'bwrap --dev-bind / / --chdir=/tmp git diff -- x .env',
+    'bwrap --bind / / git log -1',
+    'flatpak-spawn --host --env=GIT_EXTERNAL_DIFF=/tmp/x git diff',
+    'flatpak-spawn --host env -C /tmp git diff -- x .env',
+    // the home folder spelled as a variable in a git diff operand
+    'git diff -- "$HOME/.bashrc" README.md',
+    'git diff ${HOME}/.bashrc README.md',
 ];
 
 for (const command of allowed) {

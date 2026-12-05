@@ -89,8 +89,9 @@
 //     (starting points read at run time) count as leaving. Claude Code keeps
 //     the shell's directory between calls, so a session whose directory is
 //     already outside the checkout counts as having left it. `systemd-run`
-//     (a service starts elsewhere) and `flatpak-spawn --directory DIR` count
-//     as leaving it for the git they run.
+//     (a service starts elsewhere), `bwrap` (--chdir DIR) and `flatpak-spawn`
+//     with --directory or --env, or a wrapper before git, count as leaving it
+//     for the git they run.
 //   - git diff with an operand that names a file outside the checkout (an
 //     absolute path that resolves outside, a `~` word, a `..` component): when
 //     an operand is not a revision, git diff compares plain files and prints
@@ -630,6 +631,8 @@ function leavingDirectory(dirs, state) {
 // a `..` path component (`HEAD~1..HEAD` has none). git diff compares two plain
 // files when an operand is not a revision, so `git diff /dev/null .env` prints
 // the file past the Read deny rules; a path inside the checkout is fine.
+const HOME_VARIABLE = /^\$\{?HOME\}?(?:\/|$)/;
+
 function diffOperandOutside(rest, cwd) {
     let operands = false;
     for (const a of rest) {
@@ -638,7 +641,8 @@ function diffOperandOutside(rest, cwd) {
             continue;
         }
         if (!operands && a.startsWith('-')) continue;
-        const outside = a.startsWith('/') || a.startsWith('~') || a.split('/').includes('..');
+        // `$HOME/x` and `${HOME}/x` name a file under the home folder once the shell expands them.
+        const outside = a.startsWith('/') || a.startsWith('~') || HOME_VARIABLE.test(a) || a.split('/').includes('..');
         if (outside && !staysInCheckout('cd', a, cwd, checkoutRoot(cwd), false)) return a;
     }
     return undefined;
@@ -1692,7 +1696,7 @@ function wrapperWorkDirs(cmd, opts) {
 
 // Commands that systemd-run / flatpak-spawn may run and that this hook analyses.
 const ANALYSED = new Set([
-    'gh', 'git', 'node', 'nodejs', 'eval', 'source', '.', 'systemd-run', 'flatpak-spawn', 'cmake', 'ninja', 'meson', 'checkinstall',
+    'gh', 'git', 'node', 'nodejs', 'eval', 'source', '.', 'systemd-run', 'flatpak-spawn', 'bwrap', 'cmake', 'ninja', 'meson', 'checkinstall',
     'npm', 'pnpm', 'yarn', 'cargo', 'pip', 'pip3', ...SHELLS, ...MAKERS, ...NET_CLIENTS, ...PKG_MANAGERS, ...DELETERS,
 ]);
 
@@ -2117,14 +2121,19 @@ function checkSegment(words, state) {
         }
         return checkCommand(args.join(' '), nested());
     }
-    if (cmd === 'systemd-run' || cmd === 'flatpak-spawn') {
+    if (cmd === 'systemd-run' || cmd === 'flatpak-spawn' || cmd === 'bwrap') {
         // A service does not inherit this shell's directory or settings env.
         const at = args.findIndex((a) => ANALYSED.has(basename(a)) || PRIVILEGE.has(basename(a)));
         if (at === -1) return null;
         const child = Object.create(state);
-        // flatpak-spawn starts in this directory unless --directory names another.
-        if (cmd === 'systemd-run') child.leftCheckout = 'systemd-run';
-        else if (args.slice(0, at).some((a) => /^--directory(?:=|$)/.test(a))) child.leftCheckout = 'flatpak-spawn --directory';
+        // flatpak-spawn starts in this directory unless --directory names another,
+        // and --env sets variables (GIT_EXTERNAL_DIFF) for the command, or a wrapper
+        // such as `env -C DIR` stands before it. bwrap starts in the folder --chdir
+        // names, under a mount layout of its own, whatever its options.
+        const before = args.slice(0, at);
+        if (cmd === 'systemd-run' || cmd === 'bwrap') child.leftCheckout = cmd;
+        else if (before.some((a) => /^--(?:directory|env)/.test(a))) child.leftCheckout = 'flatpak-spawn --directory/--env';
+        else if (before.some((a) => WRAPPERS.has(basename(a)))) child.leftCheckout = 'flatpak-spawn behind a wrapper';
         return checkSegment(args.slice(at), child);
     }
     return checkUnlistedProgram(w, inlineEnv, nested);
