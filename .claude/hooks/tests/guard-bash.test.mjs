@@ -319,6 +319,13 @@ const allowed = [
     // not count as leaving the checkout
     'systemd-run --user ls *',
     'flatpak-spawn git log -1',
+    'flatpak-spawn --host git grep env',
+    'flatpak-spawn --host script -qc "git log -1"',
+    'bwrap --bind / / ls',
+    'systemd-run --user echo hello',
+    // the launcher rules stay with the launchers: another program's --env option
+    // does not count as leaving the checkout
+    'strace -f --env=LANG=C git log -1',
     // a group bash leaves as it is, and expansion syntax quoted after a substitution's own quotes
     'git log -1 HEAD@{1}',
     'git diff HEAD@{1} HEAD',
@@ -1230,6 +1237,38 @@ const blocked = [
     // flatpak-spawn --directory starts the command outside the checkout
     'flatpak-spawn --directory=/tmp git diff -- x .env',
     'flatpak-spawn --directory /tmp git diff -- x .env',
+    // bwrap --chdir, flatpak-spawn --env and a wrapper behind flatpak-spawn
+    'bwrap --bind / / --chdir /tmp git diff -- x .env',
+    'bwrap --dev-bind / / --chdir=/tmp git diff -- x .env',
+    'bwrap --bind / / git log -1',
+    'flatpak-spawn --host --env=GIT_EXTERNAL_DIFF=/tmp/x git diff',
+    'flatpak-spawn --host env -C /tmp git diff -- x .env',
+    // an option value whose path ends in a checked name is not the command
+    'flatpak-spawn --host --env=GIT_EXTERNAL_DIFF=/tmp/node git diff',
+    'flatpak-spawn --directory=/srv/node git diff -- x .env',
+    // the home folder spelled as a variable in a git diff operand
+    'git diff -- "$HOME/.bashrc" README.md',
+    'git diff ${HOME}/.bashrc README.md',
+    // single-quoted: only the home-folder rule refuses this one
+    "git diff -- '$HOME/.bashrc' README.md",
+    // a launcher's command string, glob-spelled name or later word is checked
+    'bwrap --bind / / env -S "git push origin master"',
+    'bwrap --bind / / env -S "sudo id"',
+    'bwrap --bind / / watch "git push origin master"',
+    'bwrap --bind / / flock f -c "git push origin master"',
+    'bwrap --bind / / script -qc "git push origin master"',
+    'bwrap --bind / / /usr/bin/g?t push origin master',
+    'bwrap --ro-bind /bin/sh /bin/sh --bind / / git push origin master',
+    'bwrap --bind / / --chdir /tmp env -S "git diff -- x .env"',
+    'flatpak-spawn --host env -S "git push origin master"',
+    'flatpak-spawn --host env -C /tmp -S "git diff -- x .env"',
+    'flatpak-spawn --host --env=GIT_EXTERNAL_DIFF=/tmp/x env -S "git diff"',
+    'flatpak-spawn --directory=/tmp script -qc "git diff -- x .env"',
+    'flatpak-spawn --host /usr/bin/g?t push origin master',
+    'flatpak-spawn --host --env=A=b /bin/sh git push origin master',
+    'systemd-run --user env -S "git push origin master"',
+    'systemd-run --user script -qc "git diff -- x .env"',
+    'systemd-run --user watch "git push origin master"',
 ];
 
 for (const command of allowed) {
