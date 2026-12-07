@@ -347,6 +347,9 @@ const allowed = [
     'git log -1 # `',
     // a comment's own index does not mark the line's quoted text live
     "git log -G '{a,b}' # 123456789${",
+    // a harmless here-string stays allowed
+    'cat <<< "hello"',
+    'cat <<< "$(git log -1)"',
 ];
 
 const blocked = [
@@ -1269,6 +1272,25 @@ const blocked = [
     'systemd-run --user env -S "git push origin master"',
     'systemd-run --user script -qc "git diff -- x .env"',
     'systemd-run --user watch "git push origin master"',
+    // `<<<` is a here-string, not a `<<` here-document, and the word after a redirection
+    // opens no `case`: bash still runs what these hide
+    'cat <<< "$(git push --force origin main)"',
+    'cat <<< $(sudo true)',
+    'cat <<<"$(sudo true)"',
+    'cat <<< `sudo true`',
+    'x=$(cat <<< E\n)\nE\ngit push origin main -f',
+    'cat < <(sudo true)',
+    'x=$(<<< case x in)\ngit push origin main -f',
+    'x=$(<<E case x in\nE\n)\ngit push origin main -f',
+    'x=$(< case x in)\ngit push origin main -f',
+    'x=$(> case x in)\ngit push origin main -f',
+    'x=$(>& case x in)\ngit push origin main -f',
+    'x=$(>| case x in)\ngit push origin main -f',
+    'x=$(>\tcase x in)\ngit push origin main -f',
+    'echo "$(tee >(cat); sudo true)"',
+    'echo "$(cat <(<f); sudo true)"',
+    'x=$(case x in x) cat;; esac<<<y)\ngit push origin main -f',
+    'echo "$(true <|case y in y) sudo true;; esac)"',
 ];
 
 for (const command of allowed) {
