@@ -1474,6 +1474,43 @@ test('git after a directory change runs only where the change stays inside the c
     }
 });
 
+// Bash runs a $(...) or backtick body after the commands before it on the
+// line, so a cd in it follows a link an earlier ln -s made.
+test('a directory change inside a substitution after a command that may make a link is refused', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'guard-subst-'));
+    try {
+        mkdirSync(join(dir, 'inside'));
+        for (const [command, status] of [
+            ['ln -s / t; x="$(cd t && git diff -- x .env)"', 2],
+            ['ln -s / t; x=$(cd t && git diff -- x .env)', 2],
+            ['ln -s / t; echo "$(cd t && git diff -- x .env)"', 2],
+            ['ln -s / t; echo `cd t && git diff -- x .env`', 2],
+            ['ln -s /tmp t && x="$(cd t && git log -1)"', 2],
+            ['ln -s / t; x="$(echo hi; cd t && git log -1)"', 2],
+            ['ln -s / t; cat <(cd t && git log -1)', 2],
+            ['x="$(cd inside && git log -1)"', 0],
+            ['git status; x="$(cd inside && git log -1)"', 0],
+            ['X=1; x="$(cd inside && git log -1)"', 0],
+            ['cd inside; x="$(git log -1)"', 0],
+            ['echo "$(cd inside && git log -1)"', 0],
+            // only commands before the substitution count, not those after it
+            ['x="$(cd inside && git log -1)"; echo a; echo b', 0],
+            ['x=`cd inside && git log -1`; echo a; echo b', 0],
+            ['cat <(cd inside && git log -1); echo a; echo b', 0],
+            ['tee >(cd inside && git log -1); echo a; echo b', 0],
+            // read once when an earlier body already counted: a second read
+            // would carry this body's own cd back to its git
+            ['touch f; y=$(date); x=$(git log -1; cd inside)', 0],
+            // a second read that passes does not end the check of the line
+            ['touch f; x=$(date); sudo ls', 2],
+        ]) {
+            assert.equal(run(command, 'Bash', dir, NO_PROJECT_ENV).status, status, command);
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 // Claude Code keeps the Bash tool's directory between calls and sends it as
 // `cwd`, so a cd in an earlier call counts as one in this command line (#509).
 test('git is refused when the session directory is already outside the checkout', () => {

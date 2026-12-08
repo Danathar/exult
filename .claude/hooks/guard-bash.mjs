@@ -2150,6 +2150,30 @@ const TREE_READING_GIT = new Set(['status', 'diff', 'log', 'show']);
 // pushd or popd, also behind a wrapper such as `builtin cd`).
 const followedCd = new WeakSet();
 
+// Where the substitution with body `sub` opens in `command`, at or after `from`;
+// the end of the line when it cannot be found, which reads every command before.
+function substitutionStart(command, sub, from) {
+    const starts = ['$(', '`', '<(', '>(']
+        .map((open) => command.indexOf(open + sub, from))
+        .filter((i) => i !== -1);
+    return starts.length ? Math.min(...starts) : command.length;
+}
+
+// True when `prefix`, the line up to a substitution, holds a complete command
+// that may have made the directory a `cd` in the substitution names: the same
+// commands that set state.changed in checkCommand(), less a bare assignment.
+// The command the substitution is part of (`echo` in `echo $(...)`) runs after
+// it and is left out.
+function changesBefore(prefix) {
+    const segments = tokenize(`${prefix} :`).slice(0, -1);
+    return segments.some((words) => {
+        const rest = words.slice(Math.max(0, words.findIndex((w) => !isAssignment(w))));
+        if (!rest.length || isAssignment(rest[0])) return false;
+        const cmd = basename(rest[0]);
+        return !CHDIR.has(cmd) && !(cmd === 'git' && TREE_READING_GIT.has(rest[1]));
+    });
+}
+
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
 export function checkCommand(command, state = {}) {
     const arithmetic = arithmeticRefusal(command);
@@ -2157,9 +2181,21 @@ export function checkCommand(command, state = {}) {
     // A CDPATH set anywhere in the string can send `cd NAME` out of the checkout.
     if (command.includes('CDPATH')) state.cdpath = true;
     const substitutions = extractSubstitutions(command);
+    let from = 0;
     for (const sub of substitutions) {
+        // Taken before the body is read: its own commands set the flag too.
+        const changed = state.changed === true;
         const r = checkCommand(sub, state);
         if (r) return r;
+        // Bash runs a substitution after the commands before it on the line, so
+        // `ln -s / t; x="$(cd t && git diff -- x .env)"` follows the link ln made:
+        // read the body once more as after such a command (see staysInCheckout()).
+        const start = substitutionStart(command, sub, from);
+        from = start + 1;
+        if (!changed && changesBefore(command.slice(0, start))) {
+            const again = checkCommand(sub, Object.assign(Object.create(state), { changed: true }));
+            if (again) return again;
+        }
     }
     const outer = lineSubstitutions;
     const outerCommand = lineCommand;
