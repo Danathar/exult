@@ -1493,6 +1493,16 @@ test('a directory change inside a substitution after a command that may make a l
             ['X=1; x="$(cd inside && git log -1)"', 0],
             ['cd inside; x="$(git log -1)"', 0],
             ['echo "$(cd inside && git log -1)"', 0],
+            // only commands before the substitution count, not those after it
+            ['x="$(cd inside && git log -1)"; echo a; echo b', 0],
+            ['x=`cd inside && git log -1`; echo a; echo b', 0],
+            ['cat <(cd inside && git log -1); echo a; echo b', 0],
+            ['tee >(cd inside && git log -1); echo a; echo b', 0],
+            // read once when an earlier body already counted: a second read
+            // would carry this body's own cd back to its git
+            ['touch f; y=$(date); x=$(git log -1; cd inside)', 0],
+            // a second read that passes does not end the check of the line
+            ['touch f; x=$(date); sudo ls', 2],
         ]) {
             assert.equal(run(command, 'Bash', dir, NO_PROJECT_ENV).status, status, command);
         }
