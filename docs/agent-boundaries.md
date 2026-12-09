@@ -31,7 +31,7 @@ path of a tier that needs owner review is missing there, when a `*` entry is
 added, or when a later entry overrides the owner for such a path (GitHub
 applies the last matching line). CODEOWNERS only *requests* the owner's review:
 the `master` ruleset ([branch-protection.md](branch-protection.md)) requires a
-pull request and six status checks but not code owner review, so this
+pull request and seven status checks but not code owner review, so this
 repository does not claim that a Tier 3 pull request cannot merge without the
 owner.
 

@@ -1,12 +1,13 @@
 // docs/branch-protection.md says what protects `master`: the rules of the
 // committed ruleset, the seven checks it requires and the workflow each comes
-// from. docs/multi-agent.md, AGENTS.md, CONTRIBUTING.md and policies/README.md
-// repeat the check names, the count or the test entry points. Agents and the
-// owner decide what is safe to merge from these pages, and nothing read them:
-// the page said six workflows carry the required checks when four do. These
-// tests hold the pages to .github/rulesets/master.json and .github/workflows/,
-// so a rule or a required check changed in one has to be written into the other
-// in the same change.
+// from. docs/multi-agent.md, docs/agent-boundaries.md,
+// docs/security/SECURITY-AI.md, AGENTS.md, CONTRIBUTING.md and
+// policies/README.md repeat the check names, the count or the test entry
+// points. Agents and the owner decide what is safe to merge from these pages,
+// and nothing read them: the page said six workflows carry the required checks
+// when four do. These tests hold the pages to .github/rulesets/master.json and
+// .github/workflows/, so a rule or a required check changed in one has to be
+// written into the other in the same change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -150,6 +151,9 @@ test('the counts the pages state are the ruleset\'s', () => {
     const unfiltered = unfilteredWord[0].toUpperCase() + unfilteredWord.slice(1); // the sentence starts with it
     assert.ok(text.includes(`${unfiltered} of the ${sources} workflows (all but \`agent-signature.yml\`) run on every pull request`), 'the number of workflows they come from');
     assert.ok(flat(read('policies/README.md')).includes(`pull request plus ${checks} required status checks`), 'policies/README.md');
+    for (const [page, heading] of [['docs/agent-boundaries.md', '## Who owns what'], ['docs/security/SECURITY-AI.md', '## 2. Layered controls']]) {
+        assert.ok(flat(section(page, heading)).includes(`requires a pull request and ${checks} status checks`), page);
+    }
 });
 
 test('the rule table names every rule of the ruleset and what it sets', () => {
