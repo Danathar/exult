@@ -83,7 +83,7 @@
 ## By tier
   prose: narrative: what an agent may do at each tier
 ## Who owns what
-  prose: unchecked: what check-policies.mjs enforces on .github/CODEOWNERS
+  prose: unchecked: what check-policies.mjs enforces on .github/CODEOWNERS and that the ruleset does not require code owner review; branch-protection-page.test.mjs tests only the status check count
 ## Always off limits
   prose: unchecked: the commands the Bash guard refuses
 ## Files that bound agents
@@ -219,7 +219,7 @@
 ## 1. Threat model
   prose: narrative: what is protected and from whom
 ## 2. Layered controls
-  prose: unchecked: the settings file, the Bash guard, the policies and the required checks in place
+  prose: unchecked: the settings file, the Bash guard, the policies and the review rules in place; branch-protection-page.test.mjs tests only the status check count
 ## 3. Credentials
   prose: unchecked: what policies/credential-safety.json scans for
 ## 4. Game data and copyright
