@@ -54,7 +54,6 @@
 #include "ucmachine.h"
 
 #include <iostream>
-#include <vector>
 
 #ifdef __GNUC__
 #	pragma GCC diagnostic push
@@ -499,6 +498,7 @@ bool Gump_manager::close_gump(Gump* gump) {
  */
 
 bool Gump_manager::remove_gump(Gump* gump) {
+	chain_changes++;
 	if (gump == kbd_focus) {
 		set_kbd_focus(nullptr);
 	}
@@ -697,6 +697,7 @@ void Gump_manager::add_gump(
  */
 
 void Gump_manager::close_all_gumps(bool pers) {
+	chain_changes++;
 	bool removed = false;
 
 	Gump_list* prev = nullptr;
@@ -821,18 +822,14 @@ bool Gump_manager::handle_mouse_wheel(float y, float x, int mx, int my) {
  *  Update the gumps
  */
 void Gump_manager::update_gumps() {
-	// A gump's update may close gumps (usecode callbacks), freeing list nodes
-	// and gumps, so iterate over a snapshot and only update gumps still open.
-	std::vector<Gump*> snapshot;
+	const unsigned changes = chain_changes;
 	for (Gump_list* gmp = open_gumps; gmp; gmp = gmp->next) {
-		snapshot.push_back(gmp->gump);
-	}
-	for (Gump* gump : snapshot) {
-		for (Gump_list* gmp = open_gumps; gmp; gmp = gmp->next) {
-			if (gmp->gump == gump) {
-				gump->update_gump();
-				break;
-			}
+		gmp->gump->update_gump();
+		// Usecode run from an update (a dynamic slider's auto-repeat
+		// callback, say) may have closed gumps, so gmp may be gone: stop
+		// here, the rest update next frame.
+		if (chain_changes != changes) {
+			break;
 		}
 	}
 }
