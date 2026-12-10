@@ -65,7 +65,8 @@ only after those merge.
 | `agent-signature.yml` | required check `signature`: on a PR from the Hive App or an `ai-fix/` branch, fails job `signature` when the description lacks the `-- hive: agent=...` line (the older `— hive:` spelling also counts) or a `Closes`/`Fixes`/`Resolves`/`Refs #N` link to an issue in this repository, using the agent audit's own tests; this repository's `ai-fix.yml` opens `claude/ai-fix-<n>` branches instead, which the audit does not hold to the signature rule, so they are skipped |
 | `labeler.yml` | labels PRs by changed paths |
 | upstream `ci-*.yml`, `format-check.yml`, `notify.yml`, `released.yml` | platform builds etc.; do not edit them in fork PRs |
-| `codeql.yml`, `coverity-scan.yml`, `snapshots*.yml` | disabled in this fork |
+| `codeql.yml` | upstream; runs here on pull requests and pushes to `master` that pass its path filter, and weekly; not a required check; do not edit it in fork PRs |
+| `coverity-scan.yml`, `snapshots*.yml` | do not run in this fork: the Coverity job is skipped unless the owner is `exult`, and `snapshots.yml`, which calls the other two, is disabled |
 
 ## Serialized merge lane
 
