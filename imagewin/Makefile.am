@@ -55,5 +55,7 @@ endif
 
 EXTRA_DIST = \
 	tests/test_scalefx.cc \
+	tests/benchmark_scalefx.cc \
+	tests/compare_scalefx.py \
 	tests/slopes-32-24.txt \
 	tests/noise-17-19.txt
