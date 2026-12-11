@@ -79,6 +79,35 @@ namespace {
 	}
 }    // namespace
 
+namespace {
+	// The words of every binding of 'key' in a default key file, comment removed.
+	std::vector<std::string> bindings(const std::string& name, const std::string& key) {
+		std::vector<std::string> found;
+		for (const auto& line : read_lines(name)) {
+			std::istringstream words(line.substr(0, line.find('#')));
+			std::string        word;
+			if (!(words >> word) || word != key) {
+				continue;
+			}
+			std::string binding;
+			while (words >> word) {
+				binding += binding.empty() ? word : ' ' + word;
+			}
+			found.push_back(binding);
+		}
+		return found;
+	}
+}    // namespace
+
+// Shape 650 is the sextant in both games.
+TEST(x_key_uses_the_sextant) {
+	for (const char* name : {"data/bg/defaultkeys.txt", "data/si/defaultkeys.txt"}) {
+		const auto found = bindings(name, "X");
+		CHECK_EQ(found.size(), size_t(1));
+		CHECK(!found.empty() && found.front() == "useitem 650");
+	}
+}
+
 TEST(windows_studio_install_copies_every_new_game_file) {
 	check_covered("Makefile.mingw", "\tcp data/estudio/new/");
 }
