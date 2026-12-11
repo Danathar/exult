@@ -57,6 +57,7 @@ endif
 endif
 
 EXTRA_DIST = \
+	tests/test_gpu_lifecycle.cc \
 	tests/test_scalefx_gpu_ui.cc \
 	shaders/scalefx-reduce.frag \
 	shaders/scalefx-matte.frag \
