@@ -238,6 +238,118 @@ int Effects_manager::get_weather() {
 }
 
 /**
+ *  Write the active weather to a savegame (see write_saved_weather()).
+ *  The rain, clouds and lightning a weather adds aren't written; they are
+ *  created again with it.
+ */
+
+void Effects_manager::write_weather(ODataSource& out) const {
+	std::vector<Saved_weather> weather;
+	// add_effect() puts new effects first, so go backwards for oldest first.
+	for (auto it = effects.crbegin(); it != effects.crend(); ++it) {
+		if (!(*it)->is_weather()) {
+			continue;
+		}
+		const auto* w       = static_cast<const Weather_effect*>(it->get());
+		const int   minutes = w->get_minutes_left();
+		if (w->is_saved_weather() && minutes > 0) {
+			weather.push_back({w->get_num(), minutes, w->get_eggloc()});
+		}
+	}
+	write_saved_weather(out, weather);
+}
+
+/**
+ *  Read the weather written by write_weather(). Savegames from before it
+ *  was added end before it, which reads as no weather.
+ */
+
+void Effects_manager::read_weather(IDataSource& in) {
+	saved_weather = read_saved_weather(in);
+}
+
+/**
+ *  Start the weather read by read_weather(), with the time it had left.
+ */
+
+void Effects_manager::restore_weather() {
+	const std::vector<Saved_weather> weather = std::move(saved_weather);
+	saved_weather.clear();
+	for (const auto& w : weather) {
+		// The rain, clouds and lightning go in front of what's there now.
+		Special_effect* const           old_front = effects.empty() ? nullptr : effects.front().get();
+		std::unique_ptr<Weather_effect> ef;
+		switch (w.type) {
+		case 1:
+			ef = std::make_unique<Snowstorm_effect>(w.minutes);
+			break;
+		case 2:
+			ef = std::make_unique<Storm_effect>(w.minutes);
+			break;
+		case 3:
+			ef = std::make_unique<Sparkle_effect>(w.minutes);
+			break;
+		case 4:
+			ef = std::make_unique<Fog_effect>(w.minutes);
+			break;
+		default:    // 5 (overcast) or 6 (clouds); read_saved_weather() drops others.
+			ef = std::make_unique<Clouds_effect>(w.minutes, 0, nullptr, w.type);
+			break;
+		}
+		ef->set_eggloc(w.eggloc);
+		// Sparkle_effect gives its egg to its sparkles (the same number),
+		// so leaving the area ends both; the other parts never had one.
+		for (auto& part : effects) {
+			if (part.get() == old_front) {
+				break;
+			}
+			if (part->is_weather() && static_cast<Weather_effect*>(part.get())->get_num() == w.type) {
+				static_cast<Weather_effect*>(part.get())->set_eggloc(w.eggloc);
+			}
+		}
+		ef->set_restored(true);
+		Weather_effect* const added = ef.get();
+		add_effect(std::move(ef));
+		if (w.type == 4) {
+			// Fog sets the clock's fog when it first runs. Do that now, so
+			// the palette is foggy when the game fades in instead of
+			// changing to fog just after.
+			gwin->get_tqueue()->remove(added);
+			added->handle_event(Game::get_ticks(), 0);
+		}
+	}
+}
+
+/**
+ *  On load, the eggs run after restore_weather(), and an auto-reset egg
+ *  the Avatar stands in hatches again. Egg_object::set_weather() asks this
+ *  so it doesn't add a second copy of the weather that egg started.
+ */
+
+bool Effects_manager::has_restored_weather(int num, const Tile_coord& eggloc) const {
+	return std::any_of(effects.cbegin(), effects.cend(), [&](const auto& ef) {
+		if (!ef->is_weather()) {
+			return false;
+		}
+		const auto* w = static_cast<const Weather_effect*>(ef.get());
+		return w->is_restored() && w->get_num() == num && w->get_eggloc() == eggloc;
+	});
+}
+
+/**
+ *  The eggs have run after loading: the restored weather is now like any
+ *  other, so eggs that hatch later act on it as before.
+ */
+
+void Effects_manager::end_weather_restore() {
+	for (auto& ef : effects) {
+		if (ef->is_weather()) {
+			static_cast<Weather_effect*>(ef.get())->set_restored(false);
+		}
+	}
+}
+
+/**
  *  Check if there are any active sprite effects (non-weather).
  */
 
@@ -1264,6 +1376,19 @@ bool Weather_effect::out_of_range(Tile_coord& avpos, int dist) {
 	return eggloc.distance(avpos) >= dist;
 }
 
+/**
+ *  Game minutes left before this stops, rounded up.
+ */
+
+int Weather_effect::get_minutes_left() const {
+	const uint32 now = Game::get_ticks();
+	if (stop_time <= now) {
+		return 0;
+	}
+	const uint32 minute_ms = gwin->get_std_delay() * ticks_per_minute;
+	return static_cast<int>((stop_time - now + minute_ms - 1) / minute_ms);
+}
+
 /*
  *  A generic raindrop/snowflake/magic sparkle particle:
  */
@@ -1422,6 +1547,11 @@ public:
 	Rain_effect(int duration, int delay = 0, int ndrops = MAXDROPS, int n = -1, Game_object* egg = nullptr)
 			: Weather_effect(duration, delay, n, egg), num_drops(ndrops), gradual(ndrops == 0) {
 		weatherType = n;
+	}
+
+	// Part of another weather (the sparkles keep its number).
+	bool is_saved_weather() const override {
+		return false;
 	}
 
 	// Execute when due.

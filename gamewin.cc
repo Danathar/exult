@@ -1500,6 +1500,12 @@ void Game_window::write_gwin() {
 	gout.write1(ambient_light ? 1 : 0);
 	gout.write1(combat ? 1 : 0);
 	gout.write1(infravision_active ? 1 : 0);
+	// A map save goes to initgame.dat, and new games would start with it.
+	if (saving_map) {
+		gout.write1(0);    // No weather.
+	} else {
+		effects->write_weather(gout);
+	}
 	if (!gout.good()) {
 		throw file_write_exception(GWINDAT);
 	}
@@ -1515,6 +1521,9 @@ void Game_window::read_gwin() {
 	if (!clock->in_queue()) {    // Be sure clock is running.
 		tqueue->add(Game::get_ticks(), clock, this);
 	}
+
+	// Old savegames end before the weather; drop any left from before.
+	effects->clear_saved_weather();
 
 	IFileDataSource gin(GWINDAT);
 	if (!gin.good()) {
@@ -1573,7 +1582,11 @@ void Game_window::read_gwin() {
 	infravision_active = gin.read1() == 1;
 	if (!gin.good()) {
 		infravision_active = false;
+		return;
 	}
+
+	// The weather, which setup_game() starts again.
+	effects->read_weather(gin);
 }
 
 /*
@@ -1602,6 +1615,23 @@ bool Game_window::was_map_modified() {
  */
 
 void Game_window::write_map() {
+	// No weather in initgame.dat (write_gwin). Cleared again on the way
+	// out, even if a write throws, so later savegames keep their weather.
+	struct Saving_map {
+		bool& flag;
+
+		explicit Saving_map(bool& f) : flag(f) {
+			flag = true;
+		}
+
+		~Saving_map() {
+			flag = false;
+		}
+
+		Saving_map(const Saving_map&)            = delete;
+		Saving_map& operator=(const Saving_map&) = delete;
+	} saving(saving_map);
+
 	for (auto* map : maps) {
 		if (map && map->was_map_modified()) {
 			map->write_static();    // Write ifix, map files.
@@ -2937,6 +2967,13 @@ void Game_window::setup_game(bool map_editing) {
 	}
 	// Ensure time is stopped if map-editing.
 	time_stopped = map_editing ? -1 : 0;
+	// Weather from the savegame, before eggs can change it. The palette for
+	// it is set below. Not when map-editing, like the eggs.
+	if (map_editing) {
+		effects->clear_saved_weather();
+	} else {
+		effects->restore_weather();
+	}
 	//+++++The below wasn't prev. done by ::read(), so maybe it should be
 	//+++++controlled by a 'first-time' flag.
 	// Want to activate first egg.
@@ -2948,6 +2985,7 @@ void Game_window::setup_game(bool map_editing) {
 	if (!map_editing) {    // (Unless map-editing.)
 		olist->activate_eggs(main_actor, t.tx, t.ty, t.tz, -1, -1, true);
 	}
+	effects->end_weather_restore();
 	// Force entire repaint.
 	set_all_dirty();
 	painted = true;                     // Main loop uses this.
