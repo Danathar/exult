@@ -85,7 +85,8 @@ inline std::vector<Saved_weather> read_saved_weather(IDataSource& in) {
 		const auto tx = static_cast<sint16>(in.read2());
 		const auto ty = static_cast<sint16>(in.read2());
 		const auto tz = static_cast<sint16>(in.read2());
-		if (!in.good()) {
+		// Not good(): that is also false after reading the very last byte.
+		if (in.fail()) {
 			break;
 		}
 		w.eggloc = Tile_coord(tx, ty, tz);
