@@ -115,6 +115,7 @@ EXULTSOURCES =	\
 	singles.h	\
 	headers/saveinfo_checks.h	\
 	headers/span.h	\
+	headers/weather_save.h	\
 	touchui.cc	\
 	touchui.h	\
 	tiles.h		\

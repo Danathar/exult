@@ -227,3 +227,10 @@ after: const outside = a.startsWith('/') || a.startsWith('~') || a.split('/').in
 original: if (outside && !staysInCheckout('cd', a, cwd, checkoutRoot(cwd), false)) return a;
 mutant: if (outside && !staysInCheckout('cd', a, cwd, checkoutRoot(cwd), true)) return a;
 reason: equivalent: the cdpath flag only refuses a relative word not starting ./, and outside holds only for an absolute word, a ~ word (refused either way) or a .. component (refused either way)
+
+file: gamewin.h
+line: 119
+after: // Set by write_map() while it saves; write_gwin() then leaves the weather out.
+original: bool saving_map = false;
+mutant: bool saving_map = true;
+reason: untestable here: the real gamewin.h needs SDL, and test_scene_layer.cc claims its include guard, so the unit build never compiles this line
