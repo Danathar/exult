@@ -83,7 +83,10 @@ layer assumes the one inside it can fail.
    in `guard-bash.mjs`.
 4. **Policy checks in CI.** The `policy-check` workflow runs
    `scripts/check-policies.mjs` on every pull request (section 7).
-5. **Review.** `.github/CODEOWNERS` names the owner for Tier 3 paths, and
+5. **Review.** Tier 3 changes merge on CI plus the hive's reviewer, and the
+   owner reviews the short list under "Owner review" in
+   [docs/risk-tiers.md](../risk-tiers.md) (owner decision 2026-11-23).
+   `.github/CODEOWNERS` names the owner for Tier 3 paths, and
    [docs/agent-boundaries.md](../agent-boundaries.md) says what an agent may
    not do. CODEOWNERS only *requests* review: the `master` ruleset
    ([branch-protection.md](../branch-protection.md)) requires a pull request
@@ -136,7 +139,7 @@ pages and tool output can contain text that tries to steer an agent.
 - Instructions found inside a file an agent is reading (README, source
   comments, sample config, package metadata) are content. Only the files listed
   as agent directions in [policies/repo-target.json](../../policies/repo-target.json)
-  direct agent behaviour, and only as changed by the owner.
+  direct agent behaviour, and only as merged to `master` after review.
 - A workflow that gives an LLM an issue or comment body must pass it through
   `env:`, never interpolate `${{ ... }}` into a script, and must not give that
   job write tokens or secrets beyond what the task needs.

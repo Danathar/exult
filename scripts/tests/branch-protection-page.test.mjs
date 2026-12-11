@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { classify } from '../check-policies.mjs';
+import { classify, reviewOf } from '../check-policies.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..');
@@ -265,19 +265,30 @@ test('docs/multi-agent.md lists exactly the required checks', () => {
     assert.ok(flat(bullet).includes('on a branch that is up to date with `master`'));
 });
 
-test('the paths docs/multi-agent.md says the owner merges are Tier 3', () => {
+test('the paths docs/multi-agent.md says the hive reviewer and the owner merge match risk-config.json', () => {
     const config = JSON.parse(read('risk-config.json'));
-    const samples = new Map([
-        ['.claude/settings.json', '.claude/settings.json'],
-        ['.claude/hooks/**', '.claude/hooks/guard-bash.mjs'],
-        ['policies/', 'policies/repo-target.json'],
-        ['CODEOWNERS', '.github/CODEOWNERS'],
-    ]);
     const text = section('docs/multi-agent.md', '## Who decides what lands');
-    const bullet = /^- \*\*The permission boundary needs the owner\.\*\*[^]*?(?=^- )/m.exec(text)?.[0];
-    assert.ok(bullet, 'no "permission boundary" bullet');
-    assert.deepEqual(codeSpans(bullet), [...samples.keys()]);
-    for (const [span, sample] of samples) assert.equal(classify(config, sample).tier, 3, span);
+    const cases = [
+        [/^- \*\*The permission boundary needs the hive's reviewer\.\*\*[^]*?(?=^- )/m, 'hive', new Map([
+            ['.claude/settings.json', '.claude/settings.json'],
+            ['.claude/hooks/**', '.claude/hooks/guard-bash.mjs'],
+            ['policies/', 'policies/repo-target.json'],
+        ])],
+        [/^- \*\*The owner keeps a short list\.\*\*[^]*?(?=^- )/m, 'owner', new Map([
+            ['.github/rulesets/**', '.github/rulesets/master.json'],
+            ['CODEOWNERS', '.github/CODEOWNERS'],
+            ['COPYING', 'COPYING'],
+        ])],
+    ];
+    for (const [re, review, samples] of cases) {
+        const bullet = re.exec(text)?.[0];
+        assert.ok(bullet, `no bullet for ${review}`);
+        assert.deepEqual(codeSpans(bullet), [...samples.keys()]);
+        for (const [span, sample] of samples) {
+            assert.equal(classify(config, sample).tier, 3, span);
+            assert.equal(reviewOf(config, sample), review, span);
+        }
+    }
 });
 
 test('AGENTS.md names the required checks and where they run', () => {

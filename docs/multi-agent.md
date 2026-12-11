@@ -74,10 +74,13 @@ Note: upstream `.gitignore` ignores `.github`, so new files there need
 - **Serialized merging.** Hive's `hive-serialized` lane merges one PR at a time
   after required checks pass (the live setting is read from Hive; not
   verifiable from the repository).
-- **The permission boundary needs the owner.** `.claude/settings.json`,
-  `.claude/hooks/**`, `policies/`, `CODEOWNERS` are Tier 3 and are merged by the
-  owner whoever wrote them.
-- **Risk tiers** ([risk-tiers.md](risk-tiers.md)) set how hard the owner looks.
+- **The permission boundary needs the hive's reviewer.**
+  `.claude/settings.json`, `.claude/hooks/**`, `policies/` are Tier 3 and merge
+  on CI plus the hive's reviewer (owner decision 2026-11-23).
+- **The owner keeps a short list.** `.github/rulesets/**`, `CODEOWNERS` and
+  `COPYING` are merged by the owner whoever wrote them ("Owner review" in
+  [risk-tiers.md](risk-tiers.md)).
+- **Risk tiers** ([risk-tiers.md](risk-tiers.md)) set how hard the reviewer looks.
 
 ## If you are an agent
 
