@@ -6,6 +6,7 @@ Run with `python3 -B -m unittest discover -s tests -p 'test_mutate_changed.py'`.
 
 import importlib.util
 import io
+import os
 from pathlib import Path
 import contextlib
 import subprocess
@@ -264,6 +265,20 @@ class Equivalents(unittest.TestCase):
 
     def test_shipped_file_parses(self):
         mc.read_equivalents()
+
+
+class RunTests(unittest.TestCase):
+    def test_unit_build_is_told_to_skip_the_sanitizer_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy, build = Path(tmp) / "copy", Path(tmp) / "build"
+            (copy / "tests").mkdir(parents=True)
+            build.mkdir()
+            # Stand-in for tests/run-unit-tests.sh: record SANITIZE and "link" the binary.
+            (copy / "tests/run-unit-tests.sh").write_text(
+                'printf %s "${SANITIZE-unset}" > "$BUILD_DIR/seen"; touch "$BUILD_DIR/unit-tests"\n')
+            with mock.patch.dict(os.environ, {"SANITIZE": "1"}):
+                self.assertEqual(mc.run_tests(copy, build, 60, "c++"), "passed")
+            self.assertEqual((build / "seen").read_text(), "0")
 
 
 class Run(unittest.TestCase):
