@@ -24,13 +24,15 @@ this skill has not been exercised by an agent):
    Conflicts can also land in engine sources the fork has changed. Resolve each
    against its entry in `docs/fork-delta/` (find it with
    `grep -l <path> docs/fork-delta/*.md`): if upstream fixed the same bug, take
-   upstream's version and delete the entry; if upstream changed something
+   upstream's version and delete the entry (keep entries whose status is
+   `fixed upstream in <commit>, fork differs`); if upstream changed something
    nearby, combine both; if upstream never fixed it, keep ours. Take extra care
    in savegame and file-format code (`files/`, `gamedat.cc`, parts of `objs/`).
 4. Run `tests/run-unit-tests.sh` and `tests/e2e/run.sh`, and let the `ci-*`
    workflows run, before merging the sync PR.
-5. Update `docs/fork-delta/` in the sync PR: delete the entries upstream now
-   fixes, and refresh the files listed in entries whose code moved.
+5. Update `docs/fork-delta/` in the sync PR: delete the entries whose fix you took
+   from upstream (not those marked `fork differs`), and refresh the files
+   listed in entries whose code moved.
 6. Any `gh` write command passes `--repo Danathar/exult`.
 7. Remove the temporary remote afterwards; the clones are expected to have only
    `origin`.
