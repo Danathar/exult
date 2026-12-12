@@ -14,7 +14,7 @@ without the flag lands on the upstream project.
 
 | Tier | Agent may | Agent may not |
 | ---- | --------- | ------------- |
-| 3 critical | Open a pull request that exists to make the change, with the required commands run and reported; CI plus the hive's reviewer are the gate. | Merge it, change it as part of unrelated work, touch a path under "Owner review" in [risk-tiers.md](risk-tiers.md) (the ruleset, CODEOWNERS, `COPYING`), or edit files that bound agents (`AGENTS.md`, `policies/`, `risk-config.json`, `.github/`, `.claude/settings.json`, `.claude/hooks/`), unless the owner asked for it. |
+| 3 critical | Open a pull request that exists to make the change, with the required commands run and reported; CI plus the hive's reviewer are the gate. | Merge it, change it as part of unrelated work, or touch a path under "Owner review" in [risk-tiers.md](risk-tiers.md) (the ruleset, CODEOWNERS, `COPYING`) unless the owner asked for it. |
 | 2 standard | Open a pull request with the required commands run and reported; the required CI jobs are the gate. | Merge it, skip or loosen a failing check. |
 | 1 low | Open a pull request; the required CI jobs are the gate. | Use a docs-only change to hide a change to code, a build or a command users run. |
 
