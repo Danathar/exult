@@ -9,7 +9,7 @@ runs it on every pull request and push to `master`. Tests are in
 that the real tree passes and tests that a mutated copy fails.
 
 Changing a policy is a Tier 3 change in [docs/risk-tiers.md](../docs/risk-tiers.md)
-and needs the owner. Why these policies exist, and what the script does and does
+and merges on CI plus the hive's reviewer. Why these policies exist, and what the script does and does
 not defend against, is in
 [docs/security/SECURITY-AI.md](../docs/security/SECURITY-AI.md).
 
@@ -129,10 +129,12 @@ Not JSON policy files. The checker compares the tier table in
 [docs/risk-tiers.md](../docs/risk-tiers.md) with
 [`risk-config.json`](../risk-config.json) and fails when tier numbers, names,
 paths, required commands or review values differ (a literal `|` in a command is
-written `\|` in the table). It also fails when a path in a tier whose review is
-`owner` has no entry for `owner` in [`.github/CODEOWNERS`](../.github/CODEOWNERS),
-when a later CODEOWNERS entry takes such a file off the owner, or when
-CODEOWNERS has a catch-all `*` entry. `**/x` in the config is `x` in
+written `\|` in the table), and when the config's `owner_paths` differ from the
+"Owner review" list on that page. It also fails when a path the owner reviews
+(an `owner_paths` glob, or a path in a tier whose review is `owner`) has no
+entry for `owner` in [`.github/CODEOWNERS`](../.github/CODEOWNERS) and no owned
+directory entry above it, when a later CODEOWNERS entry takes such a file off
+the owner, or when CODEOWNERS has a catch-all `*` entry. `**/x` in the config is `x` in
 CODEOWNERS, `dir/**` is `/dir/`, anything else is `/path`.
 `node scripts/check-policies.mjs --classify <path>...` prints the tier of a path.
 It cannot see inside a file, so it does not apply the "Raise the tier" rules.
@@ -145,6 +147,6 @@ action, an event expression interpolated into a script, a committed token or
 game-data path. It is not a shell or YAML parser and does not defend against
 deliberately obfuscated commands. The hard boundaries are the repository-scoped
 `GITHUB_TOKEN`, the branch ruleset on `master` (pull request plus seven required
-status checks, see `docs/branch-protection.md`) and the owner's merge. The
-ruleset does not require code owner review, so CODEOWNERS only requests the
-owner's review.
+status checks, see `docs/branch-protection.md`) and the merge: Hive's lane
+after its reviewer, or the owner for the owner-review paths. The ruleset does
+not require code owner review, so CODEOWNERS only requests the owner's review.

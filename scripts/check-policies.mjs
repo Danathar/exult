@@ -16,7 +16,7 @@
  *   3. policies/agent-guardrails.json      .claude/settings.json keeps its deny rules and hook
  *   4. policies/credential-safety.json     no credential-shaped strings in the tree
  *   5. policies/game-data.json             no Ultima VII game data or savegames committed
- *   6. docs/risk-tiers.md vs risk-config.json  tier table drift
+ *   6. docs/risk-tiers.md vs risk-config.json  tier table and owner-path drift
  *   7. .github/CODEOWNERS vs risk-config.json  owner-review paths are listed
  *
  * Node built-ins only. Exit code 1 when any violation is found.
@@ -472,15 +472,18 @@ export function codeownersRegExp(pattern) {
 }
 
 /**
- * Every path of a tier whose review is `owner` must be listed in CODEOWNERS
- * with the owner, so the required review cannot drift from docs/risk-tiers.md.
+ * Every path of a tier whose review is `owner`, and every glob in the
+ * top-level `owner_paths`, must be listed in CODEOWNERS with the owner, so the
+ * required review cannot drift from docs/risk-tiers.md. An owner path may
+ * instead be covered by an anchored directory entry that names the owner (for
+ * example `.github/rulesets/**` under `/.github/`).
  * There must be no `*` entry: the ruleset requires code owner review, so a
  * catch-all would make every pull request, Tier 3 included, wait for the owner.
  *
  * GitHub applies the last entry that matches a file, so an entry being present
  * is not enough: a later line such as `*.py` with no owner would take the
  * owner's review off every Tier 1 script while every entry above is intact.
- * Each of `files` that classifies into an owner-review tier must therefore be
+ * Each of `files` whose review is `owner` (see reviewOf) must therefore be
  * owned by `owner` under its last matching entry.
  */
 export function checkCodeowners(config, text, owner, files = []) {
@@ -506,9 +509,19 @@ export function checkCodeowners(config, text, owner, files = []) {
             }
         }
     }
+    for (const g of config.owner_paths ?? []) {
+        const want = codeownersPattern(g);
+        const covered = [...entries].some(
+            ([pat, owners]) => owners.includes(owner)
+                && (pat === want || (pat.startsWith('/') && pat.endsWith('/') && want.startsWith(pat))),
+        );
+        if (!covered) {
+            v.push(`.github/CODEOWNERS: owner path "${g}" needs an entry "${want} ${owner}"`);
+        }
+    }
     for (const f of files) {
+        if (reviewOf(config, f) !== 'owner') continue;
         const t = classify(config, f);
-        if (t.review !== 'owner') continue;
         const last = ordered.findLast((e) => e.re.test(f));
         if (!last) {
             v.push(`.github/CODEOWNERS: tier ${t.tier} file "${f}" matches no entry, so it needs no review`);
@@ -712,7 +725,37 @@ export function classify(config, file) {
     return best ?? config.tiers.find((t) => t.tier === config.default_tier);
 }
 
+/**
+ * Who reviews a file: `owner` when it matches the top-level `owner_paths`
+ * (the short list the owner keeps whatever the tier), otherwise its tier's
+ * review value.
+ */
+export function reviewOf(config, file) {
+    if (matchesAny(config.owner_paths ?? [], file)) return 'owner';
+    return classify(config, file).review;
+}
+
 const ticks = (s) => [...s.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+
+/**
+ * The globs listed under `## Owner review` in docs/risk-tiers.md: the first
+ * code span of each `- ` bullet in that section, in order.
+ */
+export function parseOwnerPaths(markdown) {
+    const out = [];
+    let inside = false;
+    for (const raw of markdown.split(/\r?\n/)) {
+        if (/^## /.test(raw)) {
+            inside = raw.trim() === '## Owner review';
+            continue;
+        }
+        if (inside && /^- /.test(raw)) {
+            const first = ticks(raw)[0];
+            if (first) out.push(first);
+        }
+    }
+    return out;
+}
 
 export function parseTierTable(markdown) {
     const rows = [];
@@ -785,6 +828,18 @@ export function checkRiskTiers(config, markdown) {
             v.push(`${doc}: tier ${r.tier} is in the table but not in ${json}`);
         }
     }
+    if (config.owner_paths !== undefined && !Array.isArray(config.owner_paths)) {
+        v.push(`${json}: "owner_paths" must be an array of globs`);
+        return v;
+    }
+    const docOwner = parseOwnerPaths(markdown);
+    const jsonOwner = config.owner_paths ?? [];
+    for (const x of diff(jsonOwner, docOwner)) {
+        v.push(`${doc}: owner path "${x}" is in ${json} but not under "## Owner review"`);
+    }
+    for (const x of diff(docOwner, jsonOwner)) {
+        v.push(`${doc}: owner path "${x}" is under "## Owner review" but not in ${json}`);
+    }
     return v;
 }
 
@@ -846,7 +901,7 @@ function main(argv) {
         );
         for (const p of argv.slice(classifyIdx + 1)) {
             const t = classify(config, p.replace(/^\.\//, ''));
-            console.log(`${p}: tier ${t.tier} (${t.name}), review: ${t.review}`);
+            console.log(`${p}: tier ${t.tier} (${t.name}), review: ${reviewOf(config, p.replace(/^\.\//, ''))}`);
         }
         return 0;
     }

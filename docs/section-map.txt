@@ -206,6 +206,8 @@
 [docs/risk-tiers.md]
 ## Tier table
   joined: scripts/check-policies.mjs
+## Owner review
+  joined: scripts/check-policies.mjs
 ## Raise the tier
   prose: narrative: when a change is riskier than its paths
 ## How to apply it

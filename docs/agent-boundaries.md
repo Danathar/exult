@@ -14,7 +14,7 @@ without the flag lands on the upstream project.
 
 | Tier | Agent may | Agent may not |
 | ---- | --------- | ------------- |
-| 3 critical | Propose a change in a pull request when the owner asked for it, and run the required commands. | Merge it, change it as part of unrelated work, or edit files that bound agents (`AGENTS.md`, `policies/`, `risk-config.json`, `.github/`, `.claude/settings.json`, `.claude/hooks/`) at all unless the owner told it to. |
+| 3 critical | Open a pull request that exists to make the change, with the required commands run and reported; CI plus the hive's reviewer are the gate. | Merge it, change it as part of unrelated work, or touch a path under "Owner review" in [risk-tiers.md](risk-tiers.md) (the ruleset, CODEOWNERS, `COPYING`) unless the owner asked for it. |
 | 2 standard | Open a pull request with the required commands run and reported; the required CI jobs are the gate. | Merge it, skip or loosen a failing check. |
 | 1 low | Open a pull request; the required CI jobs are the gate. | Use a docs-only change to hide a change to code, a build or a command users run. |
 
@@ -25,11 +25,14 @@ matches applies, raised by the rules in "Raise the tier" in
 
 ## Who owns what
 
+The owner reviews only the paths under "Owner review" in
+[risk-tiers.md](risk-tiers.md); the rest of Tier 3 merges on CI plus the
+hive's reviewer (owner decision 2026-11-23, applied 2026-12-11).
 `.github/CODEOWNERS` lists the Tier 3 paths with `@Danathar`, and nothing
 else: there is no catch-all `*`. `node scripts/check-policies.mjs` fails when a
-path of a tier that needs owner review is missing there, when a `*` entry is
-added, or when a later entry overrides the owner for such a path (GitHub
-applies the last matching line). CODEOWNERS only *requests* the owner's review:
+path the owner reviews is missing there, when a `*` entry is added, or when a
+later entry overrides the owner for such a path (GitHub applies the last
+matching line). CODEOWNERS only *requests* the owner's review:
 the `master` ruleset ([branch-protection.md](branch-protection.md)) requires a
 pull request and seven status checks but not code owner review, so this
 repository does not claim that a Tier 3 pull request cannot merge without the
@@ -67,7 +70,7 @@ of them before they run; other agents are bound by this list.
 ## Files that bound agents
 
 Changing these relaxes the agent boundary itself, so a green CI run is not
-enough and the owner reads the diff (all Tier 3):
+enough and the hive's reviewer reads the diff (all Tier 3):
 
 - `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `.claude/skills/`, and
   `.github/` (including `copilot-instructions.md`, prompts and workflows)

@@ -15,6 +15,8 @@ import {
     codeownersPattern,
     codeownersRegExp,
     globToRegExp,
+    parseOwnerPaths,
+    reviewOf,
     walk,
 } from '../check-policies.mjs';
 
@@ -130,8 +132,15 @@ test('real repository trees: classify picks the most dangerous tier', () => {
         assert.equal(tier(p), 1, p);
     }
     assert.equal(tier('something/unlisted.bin'), 2, 'unlisted paths take default_tier');
-    assert.equal(classify(config, 'COPYING').review, 'owner');
-    assert.equal(classify(config, 'README.md').review, 'ci');
+    // Who reviews: the owner keeps a short list whatever the tier; the rest of
+    // Tier 3 is the hive's reviewer (owner decision 2026-11-23).
+    for (const p of ['COPYING', '.github/CODEOWNERS', '.github/rulesets/master.json']) {
+        assert.equal(reviewOf(config, p), 'owner', p);
+    }
+    for (const p of ['gamedat.cc', 'objs/egg.cc', 'files/zip/zip.cc', 'configure.ac', 'Makefile.am', 'AGENTS.md', 'CLAUDE.md', '.claude/settings.json', '.claude/hooks/guard-bash.mjs', 'policies/repo-target.json', 'scripts/check-policies.mjs', 'risk-config.json', '.github/workflows/ci.yml', 'docs/risk-tiers.md']) {
+        assert.equal(reviewOf(config, p), 'hive', p);
+    }
+    assert.equal(reviewOf(config, 'README.md'), 'ci');
 });
 
 test('this repository passes its own risk-tier drift check', () => {
@@ -520,6 +529,17 @@ test('risk tiers: tier missing from the table, and extra tier in the table', () 
     assert.match(checkRiskTiers(RISK_FIXTURE, extraRow).join('\n'), /tier 5 is in the table but not in risk-config\.json/);
 });
 
+test('risk tiers: owner_paths must match the doc\'s Owner review list', () => {
+    const doc = `${TABLE}\n## Owner review\n\nThe owner keeps:\n\n- \`COPYING\`\n- \`.github/rulesets/**\`: the ruleset\n\n## Next\n\n- \`not/this\`\n`;
+    assert.deepEqual(parseOwnerPaths(doc), ['COPYING', '.github/rulesets/**']);
+    const cfg = { ...structuredClone(RISK_FIXTURE), owner_paths: ['COPYING', '.github/rulesets/**'] };
+    assert.deepEqual(checkRiskTiers(cfg, doc), []);
+    const extra = { ...cfg, owner_paths: [...cfg.owner_paths, 'LICENSE'] };
+    assert.match(checkRiskTiers(extra, doc).join('\n'), /owner path "LICENSE" is in risk-config\.json but not under "## Owner review"/);
+    assert.match(checkRiskTiers(RISK_FIXTURE, doc).join('\n'), /owner path "COPYING" is under "## Owner review" but not in risk-config\.json/);
+    assert.match(checkRiskTiers({ ...cfg, owner_paths: 'COPYING' }, doc).join('\n'), /"owner_paths" must be an array/);
+});
+
 test('risk tiers: default_tier must exist and rows need five columns', () => {
     const cfg = structuredClone(RISK_FIXTURE);
     cfg.default_tier = 9;
@@ -745,15 +765,24 @@ test('codeowners: every owner-review path of this repository is listed', () => {
 test('codeowners: a dropped entry, a wrong owner and a catch-all fail', () => {
     const config = JSON.parse(RISK);
     const without = (line) => CODEOWNERS.split('\n').filter((l) => !l.startsWith(line)).join('\n');
-    assert.match(checkCodeowners(config, without('/policies/'), '@Danathar').join('\n'), /"policies\/\*\*" needs an entry "\/policies\/ @Danathar"/);
-    assert.match(checkCodeowners(config, without('*.mk'), '@Danathar').join('\n'), /\*\.mk/);
+    assert.match(checkCodeowners(config, without('/COPYING'), '@Danathar').join('\n'), /owner path "COPYING" needs an entry "\/COPYING @Danathar"/);
+    assert.match(checkCodeowners(config, without('/.github/'), '@Danathar').join('\n'), /owner path "\.github\/rulesets\/\*\*" needs an entry "\/\.github\/rulesets\/ @Danathar"/);
+    // A hive-reviewed Tier 3 path needs no entry of its own.
+    assert.deepEqual(checkCodeowners(config, without('/policies/'), '@Danathar'), []);
+    assert.deepEqual(checkCodeowners(config, without('*.mk'), '@Danathar'), []);
+    // An owner path under an owned directory entry is covered by it.
+    assert.deepEqual(checkCodeowners({ ...config, tiers: [], owner_paths: ['.github/rulesets/**'] }, '/.github/ @Danathar\n', '@Danathar'), []);
+    assert.match(checkCodeowners({ ...config, tiers: [], owner_paths: ['.github/rulesets/**'] }, '/.github/ @someone-else\n', '@Danathar').join('\n'), /owner path "\.github\/rulesets\/\*\*" needs an entry "\/\.github\/rulesets\/ @Danathar"/);
+    // An any-depth owner glob (`**/x`) needs its unanchored entry (`x`).
+    const anyDepth = { ...config, owner_paths: [...config.owner_paths, '**/*.mk'] };
+    assert.match(checkCodeowners(anyDepth, without('*.mk'), '@Danathar').join('\n'), /owner path "\*\*\/\*\.mk" needs an entry "\*\.mk @Danathar"/);
     assert.match(checkCodeowners(config, CODEOWNERS.replace('/COPYING ', '/COPYING @someone-else # '), '@Danathar').join('\n'), /COPYING/);
     assert.match(checkCodeowners(config, `* @Danathar\n${CODEOWNERS}`, '@Danathar').join('\n'), /no "\*" entry/);
 });
 
 test('codeowners: checkAll reports a drop in a real tree and a bad owner field', () => {
-    const v = run({ '.github/CODEOWNERS': CODEOWNERS.replace(/^\/docs\/security\/.*$/m, '') });
-    assert.ok(v.some((x) => /docs\/security\/\*\*/.test(x)), v.join('|'));
+    const v = run({ '.github/CODEOWNERS': CODEOWNERS.replace(/^\/COPYING .*$/m, '') });
+    assert.ok(v.some((x) => /owner path "COPYING"/.test(x)), v.join('|'));
     const cfg = { ...JSON.parse(RISK), owner: 'Danathar' };
     assert.ok(run({ 'risk-config.json': JSON.stringify(cfg) }).some((x) => /"owner" must be/.test(x)));
 });
@@ -795,21 +824,24 @@ test('codeowners: a later entry that takes a Tier 3 file off the owner fails', (
     const config = JSON.parse(RISK);
     const files = walk(repoRoot);
     const cases = [
-        ['*.mjs', /tier 3 file "scripts\/check-policies\.mjs" ends up with no owner: .*"\*\.mjs"/],
-        ['/objs/ @someone-else', /tier 3 file "objs\/egg\.cc" ends up with @someone-else/],
-        ['/.github/', /tier 3 file "\.github\/workflows\/policy-check\.yml" ends up with no owner/],
-        ['docs/ @someone-else', /tier 3 file "docs\/risk-tiers\.md" ends up with @someone-else/],
-        ['/scripts/ @someone-else', /tier 3 file "scripts\/check-policies\.mjs"/],
+        ['COPY*', /tier 3 file "COPYING" ends up with no owner: .*"COPY\*"/],
+        ['/.github/rulesets/ @someone-else', /tier 3 file "\.github\/rulesets\/master\.json" ends up with @someone-else/],
+        ['/.github/', /tier 3 file "\.github\/rulesets\/master\.json" ends up with no owner/],
+        ['/.github/', /tier 3 file "\.github\/CODEOWNERS" ends up with no owner/],
+        ['COPYING @someone-else', /tier 3 file "COPYING" ends up with @someone-else/],
+        ['CODEOWNERS @someone-else', /tier 3 file "\.github\/CODEOWNERS" ends up with @someone-else/],
     ];
     for (const [line, want] of cases) {
         const v = checkCodeowners(config, `${CODEOWNERS}${line}\n`, config.owner, files);
         assert.match(v.join('\n'), want, line);
     }
     // A one-level owner entry after an unowned one does not win back nested
-    // files: GitHub's `dir/*` stops at that depth, so `*.mjs` still applies.
-    const nested = checkCodeowners(config, `${CODEOWNERS}*.mjs\n/.claude/hooks/* @Danathar\n`, config.owner, files);
-    assert.match(nested.join('\n'), /tier 3 file "\.claude\/hooks\/tests\/guard-bash\.test\.mjs" ends up with no owner: .*"\*\.mjs"/);
-    assert.ok(!nested.some((x) => /file "\.claude\/hooks\/guard-bash\.mjs"/.test(x)), nested.join('|'));
+    // files: GitHub's `dir/*` stops at that depth, so `*.json` still applies.
+    // The real ruleset directory is one level deep, so a nested file is added.
+    const deep = [...files, '.github/rulesets/sub/x.json'];
+    const nested = checkCodeowners(config, `${CODEOWNERS}*.json\n/.github/rulesets/* @Danathar\n`, config.owner, deep);
+    assert.match(nested.join('\n'), /tier 3 file "\.github\/rulesets\/sub\/x\.json" ends up with no owner: .*"\*\.json"/);
+    assert.ok(!nested.some((x) => /file "\.github\/rulesets\/master\.json"/.test(x)), nested.join('|'));
     // The same entry placed before the owner's entries is overridden by them.
     assert.deepEqual(checkCodeowners(config, `*.py\n${CODEOWNERS}`, config.owner, files), []);
     // A later entry that keeps the owner, or only covers Tier 3 files, is fine.
@@ -819,34 +851,37 @@ test('codeowners: a later entry that takes a Tier 3 file off the owner fails', (
 
 test('codeowners: an owner-review file no entry matches fails', () => {
     const config = JSON.parse(RISK);
-    const v = checkCodeowners(config, '/COPYING @Danathar\n', config.owner, ['COPYING', 'AGENTS.md', 'README.md']);
-    assert.match(v.join('\n'), /tier 3 file "AGENTS\.md" matches no entry/);
+    const v = checkCodeowners(config, '/COPYING @Danathar\n', config.owner, ['COPYING', '.github/rulesets/master.json', 'gamedat.cc', 'AGENTS.md', 'README.md']);
+    assert.match(v.join('\n'), /tier 3 file "\.github\/rulesets\/master\.json" matches no entry/);
     assert.ok(!v.some((x) => /"README\.md"/.test(x)), v.join('|'));
+    // gamedat.cc and AGENTS.md are Tier 3 but reviewed by the hive, so they need no entry.
+    assert.ok(!v.some((x) => /file "gamedat\.cc"/.test(x)), v.join('|'));
+    assert.ok(!v.some((x) => /file "AGENTS\.md"/.test(x)), v.join('|'));
     assert.ok(!v.some((x) => /file "COPYING"/.test(x)), v.join('|'));
 });
 
 test('codeowners: checkAll reports a later entry that overrides the owner', () => {
-    const v = run({ '.github/CODEOWNERS': `${CODEOWNERS}*.mjs\n` });
-    assert.ok(v.some((x) => /file "\.claude\/hooks\/guard-bash\.mjs" ends up with no owner/.test(x)), v.join('|'));
+    const v = run({ '.github/CODEOWNERS': `${CODEOWNERS}COPY*\n`, COPYING: 'licence text\n' });
+    assert.ok(v.some((x) => /file "COPYING" ends up with no owner/.test(x)), v.join('|'));
 });
 
 test('codeowners: a wildcard before the last segment still reaches nested files', () => {
-    // `*/hooks` names a directory, so it covers everything under it even
-    // though an earlier segment is a wildcard; only a wildcard in the last
-    // segment stops at that depth.
+    // `*/hooks` and `*/rulesets` name a directory, so each covers everything
+    // under it even though an earlier segment is a wildcard; only a wildcard in
+    // the last segment stops at that depth.
     assert.ok(codeownersRegExp('*/hooks').test('.claude/hooks/tests/guard-bash.test.mjs'));
     const config = JSON.parse(RISK);
-    const v = checkCodeowners(config, `${CODEOWNERS}*/hooks\n`, config.owner, walk(repoRoot));
-    assert.match(v.join('\n'), /tier 3 file "\.claude\/hooks\/guard-bash\.mjs" ends up with no owner: .*"\*\/hooks"/);
+    const v = checkCodeowners(config, `${CODEOWNERS}*/rulesets\n`, config.owner, walk(repoRoot));
+    assert.match(v.join('\n'), /tier 3 file "\.github\/rulesets\/master\.json" ends up with no owner: .*"\*\/rulesets"/);
 });
 
 test('codeowners: a ? in a later owner entry does not win back a file across a /', () => {
     // `?` matches one character inside a segment, as in GitHub, so this owner
-    // entry covers nothing and the unowned `/.claude/` line still applies.
+    // entry covers nothing and the unowned `/.github/rulesets/` line still applies.
     const config = JSON.parse(RISK);
-    const text = `${CODEOWNERS}/.claude/\n/.claude?settings.json @Danathar\n`;
+    const text = `${CODEOWNERS}/.github/rulesets/\n/.github/rulesets?master.json @Danathar\n`;
     const v = checkCodeowners(config, text, config.owner, walk(repoRoot));
-    assert.match(v.join('\n'), /tier 3 file "\.claude\/settings\.json" ends up with no owner: .*"\/\.claude\/"/);
+    assert.match(v.join('\n'), /tier 3 file "\.github\/rulesets\/master\.json" ends up with no owner: .*"\/\.github\/rulesets\/"/);
 });
 
 test('globToRegExp: ? matches exactly one character and never a /', () => {
