@@ -162,8 +162,10 @@ cannot drift. Classify a path with
 `node scripts/check-policies.mjs --classify <path>`. Note that `AGENTS.md`,
 `CLAUDE.md`, `.claude/**`, `.cursor/rules/**` and `.github/**` are Tier 3.
 
-Tier 3 changes need owner review; flag them in the PR. The agent boundaries are
-in [docs/agent-boundaries.md](docs/agent-boundaries.md).
+Tier 3 changes need CI plus the hive's reviewer, and the owner only for the
+paths under "Owner review" in [docs/risk-tiers.md](docs/risk-tiers.md); flag
+them in the PR. The agent boundaries are in
+[docs/agent-boundaries.md](docs/agent-boundaries.md).
 
 ## Findings about the Bash guard hook: what is in scope
 
@@ -221,7 +223,7 @@ drift. Put durable lessons in `.claude/memory/` and patterns in
 is rewritten in a dedicated handoff PR opened after the work has merged (or by
 the owner), starting from the current `origin/master` copy. A session whose PR
 is still waiting to merge puts its handoff notes in the PR body so concurrent
-PRs do not conflict. `AGENTS.md` itself is Tier 3 and owner-reviewed. These files
+PRs do not conflict. `AGENTS.md` itself is Tier 3 and hive-reviewed. These files
 are the shared handoff for every agent, not only Claude.
 
 ## Owner's standing decisions

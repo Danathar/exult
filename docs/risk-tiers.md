@@ -27,12 +27,15 @@ is Tier 2.
 | ---- | ---- | ------ | ----------------- | ------ |
 | 1 | low | `docs/**`, `**/*.md`, `**/*.txt`, `tests/**` | `node scripts/check-policies.mjs` | `ci` |
 | 2 | standard | `**/*.cc`, `**/*.cpp`, `**/*.h`, `**/*.hpp`, `**/*.mm`, `**/*.uc`, `**/*.sh`, `scripts/**` | `tests/run-unit-tests.sh`, `tests/e2e/run.sh`, `node scripts/check-policies.mjs`, `node --test 'scripts/tests/*.test.mjs'` | `ci` |
-| 3 | critical | `configure.ac`, `**/Makefile.am`, `**/*.mk`, `.github/**`, `.claude/settings.json`, `.claude/hooks/**`, `.claude/skills/**`, `.cursor/rules/**`, `policies/**`, `scripts/check-policies.mjs`, `risk-config.json`, `AGENTS.md`, `CLAUDE.md`, `COPYING`, `docs/risk-tiers.md`, `docs/agent-boundaries.md`, `docs/security/**`, `files/**`, `gamedat.cc`, `objs/animate.*`, `objs/barge.*`, `objs/chunks.*`, `objs/contain.*`, `objs/egg.*`, `objs/iregobjs.*`, `objs/objs.*`, `objs/spellbook.*`, `objs/virstone.*` | `tests/run-unit-tests.sh`, `tests/e2e/run.sh`, `node scripts/check-policies.mjs`, `node --test 'scripts/tests/*.test.mjs'`, `node --test '.claude/hooks/tests/*.test.mjs'`, `actionlint` | `owner` |
+| 3 | critical | `configure.ac`, `**/Makefile.am`, `**/*.mk`, `.github/**`, `.claude/settings.json`, `.claude/hooks/**`, `.claude/skills/**`, `.cursor/rules/**`, `policies/**`, `scripts/check-policies.mjs`, `risk-config.json`, `AGENTS.md`, `CLAUDE.md`, `COPYING`, `docs/risk-tiers.md`, `docs/agent-boundaries.md`, `docs/security/**`, `files/**`, `gamedat.cc`, `objs/animate.*`, `objs/barge.*`, `objs/chunks.*`, `objs/contain.*`, `objs/egg.*`, `objs/iregobjs.*`, `objs/objs.*`, `objs/spellbook.*`, `objs/virstone.*` | `tests/run-unit-tests.sh`, `tests/e2e/run.sh`, `node scripts/check-policies.mjs`, `node --test 'scripts/tests/*.test.mjs'`, `node --test '.claude/hooks/tests/*.test.mjs'`, `actionlint` | `hive` |
 
-Review values: `owner` means the repository owner (Danathar) reads the diff and
-merges it, and a green CI run alone is not enough. `ci` means the required CI
-checks must pass and an agent may open the pull request; Hive merges it under
-its `hive-serialized` strategy once the checks are green.
+Review values: `hive` means the required CI checks must pass and the hive's
+reviewer reads the diff and the stated evidence; a green CI run alone is not
+enough, and Hive merges it under its `hive-serialized` strategy once both are
+done. `ci` means the required CI checks must pass and an agent may open the
+pull request; Hive merges it under the same strategy once the checks are green.
+`owner` means the repository owner (Danathar) reads the diff and merges it; it
+applies to the paths under [Owner review](#owner-review), whatever their tier.
 
 The required commands name these entry points: `tests/run-unit-tests.sh` and
 `tests/e2e/run.sh` (the test suites), and the `CI`, `Coverage gate`,
@@ -42,6 +45,24 @@ workflow also runs it on every pull request, over the fork-added workflows
 that `policies/workflow-permissions.json` covers. The `master`
 ruleset requires those seven check jobs for every merge; see
 [branch-protection.md](branch-protection.md).
+
+## Owner review
+
+Routine changes (workflows, policies, agent hooks and settings, skills,
+`AGENTS.md`, `CLAUDE.md`, the checker and this page) merge on CI plus the
+hive's reviewer, not the owner, at the tier the table gives them, and so does
+the rest of Tier 3, the build system and savegame code included. The owner
+still reviews exactly these: a new permission, token scope or secret;
+`.github/rulesets/**`; `.github/CODEOWNERS`; anything that reads, moves or uses
+a signing key; and the licence, `COPYING`. `risk-config.json` lists the same
+paths as `owner_paths`, and `node scripts/check-policies.mjs` fails when the
+two lists differ:
+
+- `.github/rulesets/**`
+- `.github/CODEOWNERS`
+- `COPYING`
+
+Owner decision 2026-11-23, applied here 2026-12-11: routine changes merge on CI and the hive's review.
 
 ## Raise the tier
 
@@ -97,15 +118,16 @@ tier".
 - **`.claude/settings.json`, `.claude/hooks/**`, `.claude/skills/**`,
   `.cursor/rules/**`, `AGENTS.md`, `CLAUDE.md`.** The agent permission table,
   the Bash guard and the instructions agents follow. A loosened one loosens the
-  agent. They are changed by the owner, never by the agent they constrain.
+  agent. A change to one merges on CI plus the hive's reviewer, never on the
+  word of the agent that wrote it.
 - **`policies/**`, `scripts/check-policies.mjs`, `risk-config.json`.** The rules
   and the checker that enforce them.
 - **`COPYING`.** The licence text; changing it changes what users may do with
   the code.
 - **`docs/risk-tiers.md`, `docs/agent-boundaries.md`, `docs/security/**`.** The
   written boundary agents are judged by. Ordinary `docs/**` is Tier 1, but these
-  are Tier 3 so an agent cannot change them under the `ci` gate. Edit them
-  together with the policy files they describe.
+  are Tier 3 so a change to them needs the hive's reviewer, not only the `ci`
+  gate. Edit them together with the policy files they describe.
 - **Savegame and file-format code (`files/**`, `gamedat.cc`, and in `objs/` the files that define `write_ireg`/`write_ifix`).** A
   bug here corrupts or loses a player's saved game. The `objs/` list is the
   files a grep for those functions finds (`animate`, `barge`, `chunks`,

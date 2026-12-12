@@ -36,8 +36,8 @@ on the engine and its tooling, including with AI agents under guardrails (see
   Exult needs the player's own copy of the games; tests and CI must not.
 - **Savegame and data-file compatibility is a safety property.** A change that
   alters how a savegame (`gamedat`, `objs/` serialization, `files/`) or an
-  Exult data file is read or written needs owner sign-off and a compatibility
-  note in the PR.
+  Exult data file is read or written needs a compatibility note in the PR,
+  which the hive's reviewer checks before it merges.
 - Keep usecode behaviour for Black Gate and Serpent Isle (and shipped mods)
   unchanged unless the PR is about exactly that.
 - Do not edit the upstream-owned workflows (`ci-*.yml`, `codeql.yml`,
@@ -103,8 +103,10 @@ code, Tier 3 is the build system, `.github/**`, agent configuration and
 savegame/file-format code. Classify your files with
 `node scripts/check-policies.mjs --classify <path>...`.
 
-Tier 3 changes need the owner's review. Review criteria:
-[docs/review-rubric.md](docs/review-rubric.md).
+Tier 3 changes need CI plus the hive's reviewer. The owner reviews only the
+paths listed under "Owner review" in [docs/risk-tiers.md](docs/risk-tiers.md)
+(the ruleset, CODEOWNERS and `COPYING`) and a new permission, token scope or
+secret. Review criteria: [docs/review-rubric.md](docs/review-rubric.md).
 
 ## Reporting bugs and requesting features
 
