@@ -37,7 +37,7 @@ jobs:
             package: g++
           - compiler: clang
             cxx: clang++
-            package: clang
+            package: clang libclang-rt-dev
     defaults:
       run:
         shell: bash

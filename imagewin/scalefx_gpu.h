@@ -1,4 +1,4 @@
-/* ScaleFX Vulkan acceleration using SDL 3.4's GPU renderer.
+/* GPU scalers using SDL 3.4's GPU renderer.
  * Copyright (C) 2026 Exult Team. GPL-2.0-or-later.
  * Shader algorithm attribution and MIT license: scale_scalefx.h.
  */
@@ -10,24 +10,42 @@
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <new>
 #include <vector>
 #if SDL_VERSION_ATLEAST(3, 4, 0)
-#	include "shaders/scalefx_spirv.h"
+#	include "scaler_shaders.h"
+#	include "shaders/scalers_hq_lut.h"
 #endif
 namespace ScaleFX {
+	enum class Algorithm {
+		ScaleFX,
+		HQ2x,
+		HQ3x,
+		HQ4x,
+		SaI,
+		SuperSaI,
+		SuperEagle,
+		XBR
+	};
+
 	class GPU {
+		friend struct GPUProbe;
 		[[maybe_unused]] SDL_Renderer* renderer;
+		Algorithm                      algorithm;
 		[[maybe_unused]] bool          failed = false;
 #if SDL_VERSION_ATLEAST(3, 4, 0)
-		SDL_GPUDevice*                          device  = nullptr;
-		SDL_GPUSampler*                         sampler = nullptr;
-		SDL_GPUShader*                          vertex  = nullptr;
+		SDL_GPUDevice*                          device     = nullptr;
+		bool                                    full_draws = false;
+		SDL_GPUSampler*                         sampler    = nullptr;
+		SDL_GPUShader*                          vertex     = nullptr;
 		std::array<SDL_GPUShader*, 5>           shaders{};
 		std::array<SDL_GPUGraphicsPipeline*, 5> pipelines{};
 		std::array<SDL_GPUTexture*, 5>          targets{};
+		SDL_GPUTexture*                         scratch  = nullptr;
 		SDL_GPUTexture*                         source   = nullptr;
 		SDL_GPUTexture*                         metrics  = nullptr;
+		SDL_GPUTexture*                         lookup   = nullptr;
 		SDL_GPUTransferBuffer*                  transfer = nullptr;
 		SDL_Texture*                            result   = nullptr;
 		int                                     width = 0, height = 0, factor = 0;
@@ -35,6 +53,9 @@ namespace ScaleFX {
 		std::array<SDL_Color, 256>              palette{};
 		std::vector<uint32_t>                   upload;
 		std::vector<float>                      distances;
+		size_t                                  palette_offset = 0;
+
+		bool tight_upload_rows = false;
 
 		void release() {
 			if (renderer) {
@@ -56,6 +77,10 @@ namespace ScaleFX {
 				}
 				t = nullptr;
 			}
+			if (scratch) {
+				SDL_ReleaseGPUTexture(device, scratch);
+			}
+			scratch = nullptr;
 			if (source) {
 				SDL_ReleaseGPUTexture(device, source);
 			}
@@ -64,6 +89,10 @@ namespace ScaleFX {
 				SDL_ReleaseGPUTexture(device, metrics);
 			}
 			metrics = nullptr;
+			if (lookup) {
+				SDL_ReleaseGPUTexture(device, lookup);
+			}
+			lookup = nullptr;
 			if (transfer) {
 				SDL_ReleaseGPUTransferBuffer(device, transfer);
 			}
@@ -86,6 +115,10 @@ namespace ScaleFX {
 		}
 
 		SDL_GPUTexture* texture(SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, int w, int h) {
+			if (w <= 0 || h <= 0 || !SDL_GPUTextureSupportsFormat(device, format, SDL_GPU_TEXTURETYPE_2D, usage)) {
+				SDL_SetError("GPU scaler texture format or size is unsupported");
+				return nullptr;
+			}
 			SDL_GPUTextureCreateInfo info{};
 			info.type                 = SDL_GPU_TEXTURETYPE_2D;
 			info.format               = format;
@@ -97,18 +130,53 @@ namespace ScaleFX {
 			return SDL_CreateGPUTexture(device, &info);
 		}
 
+		bool submit(SDL_GPUCommandBuffer* commands, const SDL_Rect& dirty, int f) {
+			if (full_draws) {
+				auto* copy = SDL_BeginGPUCopyPass(commands);
+				if (!copy) {
+					SDL_CancelGPUCommandBuffer(commands);
+					return false;
+				}
+				SDL_GPUTextureLocation from{}, to{};
+				from.texture = scratch;
+				to.texture   = targets[4];
+				from.x = to.x = dirty.x * f;
+				from.y = to.y = dirty.y * f;
+				SDL_CopyGPUTextureToTexture(copy, &from, &to, dirty.w * f, dirty.h * f, 1, false);
+				SDL_EndGPUCopyPass(copy);
+			}
+			return SDL_SubmitGPUCommandBuffer(commands);
+		}
+
 		bool prepare(int w, int h, int f) {
 			if (source && width == w && height == h && factor == f) {
 				return true;
+			}
+			const uint64_t output_width = uint64_t(w) * f, output_height = uint64_t(h) * f;
+			const uint64_t row_bytes    = (uint64_t(w) * 4 + 255) & ~uint64_t(255);
+			const uint64_t source_bytes = (row_bytes * uint64_t(h) + 511) & ~uint64_t(511);
+			const uint64_t upload_bytes = source_bytes + 256 * 256 * sizeof(float)
+										  + (sizeof(Shaders::hq_lookup) / sizeof(Shaders::hq_lookup[0]) * sizeof(float));
+			if (w <= 0 || h <= 0 || output_width > INT_MAX || output_height > INT_MAX || upload_bytes > UINT32_MAX) {
+				SDL_SetError("GPU scaler image exceeds supported allocation sizes");
+				return false;
 			}
 			release();
 			width  = w;
 			height = h;
 			factor = f;
 			device = SDL_GetGPURendererDevice(renderer);
-			if (!device || !(SDL_GetGPUShaderFormats(device) & SDL_GPU_SHADERFORMAT_SPIRV)) {
+			if (!Shaders::supports(device)) {
 				return false;
 			}
+			// Avoid the observed D3D12 scissored-draw corruption. Render full
+			// passes into scratch storage, then copy only output damage.
+			// Input uploads and the retained output still preserve dirty regions.
+			const char* driver = SDL_GetGPUDeviceDriver(device);
+			full_draws = SDL_strcmp(driver, "direct3d12") == 0;
+			// SDL's Metal backend through 3.4.22 ignores pixels_per_row.
+			// SDL main fixed this in 32f9c098d.
+			tight_upload_rows = SDL_strcmp(driver, "metal") == 0 && SDL_GetVersion() <= SDL_VERSIONNUM(3, 4, 22);
 			SDL_GPUSamplerCreateInfo si{};
 			si.min_filter = si.mag_filter = SDL_GPU_FILTER_NEAREST;
 			si.mipmap_mode                = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
@@ -122,9 +190,19 @@ namespace ScaleFX {
 				return false;
 			}
 			SDL_GPUTransferBufferCreateInfo ti{};
-			ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-			ti.size  = Uint32(size_t(w) * size_t(h) * 4 + 256 * 256 * sizeof(float));
-			metrics  = texture(SDL_GPU_TEXTUREFORMAT_R32_FLOAT, SDL_GPU_TEXTUREUSAGE_SAMPLER, 256, 256);
+			ti.usage       = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+			palette_offset = size_t(source_bytes);
+			ti.size        = Uint32(palette_offset + 256 * 256 * sizeof(float));
+			metrics        = algorithm == Algorithm::ScaleFX
+									 ? texture(SDL_GPU_TEXTUREFORMAT_R32_FLOAT, SDL_GPU_TEXTUREUSAGE_SAMPLER, 256, 256)
+									 : texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, 256, 1);
+			if (algorithm != Algorithm::ScaleFX) {
+				ti.size += (sizeof(Shaders::hq_lookup) / sizeof(Shaders::hq_lookup[0]) * sizeof(float));
+				lookup = texture(SDL_GPU_TEXTUREFORMAT_R32_FLOAT, SDL_GPU_TEXTUREUSAGE_SAMPLER, 512, 384);
+				if (!lookup) {
+					return false;
+				}
+			}
 			if (!metrics) {
 				return false;
 			}
@@ -132,9 +210,13 @@ namespace ScaleFX {
 			if (!transfer) {
 				return false;
 			}
+			// Packed 24-bit RGB and 16-bit HQ entries are exact numeric floats.
+			// This avoids D3D12 sampling capability restrictions on integer SRVs.
 			for (int i = 0; i < 5; ++i) {
-				const auto format  = (i == 0 || i == 1 || i == 3) ? SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT
-																  : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+				const auto format  = i == 4                            ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
+									 : algorithm != Algorithm::ScaleFX ? SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT
+									 : (i == 0 || i == 1 || i == 3)    ? SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT
+																	   : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 				targets[size_t(i)] = texture(
 						format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, i == 4 ? w * f : w,
 						i == 4 ? h * f : h);
@@ -142,44 +224,48 @@ namespace ScaleFX {
 					return false;
 				}
 			}
-			SDL_GPUShaderCreateInfo vi{};
-			vi.code       = reinterpret_cast<const Uint8*>(Shaders::passvertex);
-			vi.code_size  = sizeof(Shaders::passvertex);
-			vi.entrypoint = "main";
-			vi.format     = SDL_GPU_SHADERFORMAT_SPIRV;
-			vi.stage      = SDL_GPU_SHADERSTAGE_VERTEX;
-			vertex        = SDL_CreateGPUShader(device, &vi);
+			if (full_draws) {
+				scratch = texture(
+						SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+						w * f, h * f);
+				if (!scratch) {
+					return false;
+				}
+			}
+			vertex = Shaders::create(device, Shaders::code(device, Shaders::passvertex), SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 			if (!vertex) {
 				return false;
 			}
-			const uint32_t* code[] = {Shaders::pass0, Shaders::pass1, Shaders::pass2, Shaders::pass3, Shaders::pass4};
-			const size_t    length[]
-					= {sizeof(Shaders::pass0), sizeof(Shaders::pass1), sizeof(Shaders::pass2), sizeof(Shaders::pass3),
-					   sizeof(Shaders::pass4)};
-			for (int i = 0; i < 5; ++i) {
-				SDL_GPUShaderCreateInfo info{};
-				info.code                = reinterpret_cast<const Uint8*>(code[i]);
-				info.code_size           = length[i];
-				info.entrypoint          = "main";
-				info.format              = SDL_GPU_SHADERFORMAT_SPIRV;
-				info.stage               = SDL_GPU_SHADERSTAGE_FRAGMENT;
-				info.num_samplers        = (i == 0 || i == 2 || i == 4) ? 2 : 1;
-				info.num_uniform_buffers = 1;
-				shaders[size_t(i)]       = SDL_CreateGPUShader(device, &info);
-				if (!shaders[size_t(i)]) {
+			const Shaders::Code code[]
+					= {Shaders::code(device, Shaders::pass0), Shaders::code(device, Shaders::pass1),
+					   Shaders::code(device, Shaders::pass2), Shaders::code(device, Shaders::pass3),
+					   Shaders::code(device, Shaders::pass4)};
+			for (int i = 0; i < (algorithm == Algorithm::ScaleFX ? 5 : 2); ++i) {
+				const auto   shader_code = algorithm == Algorithm::ScaleFX ? code[i]
+										   : i == 0                        ? Shaders::code(device, Shaders::scalers)
+																		   : Shaders::code(device, Shaders::scalersoutput);
+				const Uint32 samplers = algorithm == Algorithm::ScaleFX ? ((i == 0 || i == 2 || i == 4) ? 2 : 1) : i == 0 ? 3 : 4;
+				shaders[i]            = Shaders::create(device, shader_code, SDL_GPU_SHADERSTAGE_FRAGMENT, samplers, 1);
+				if (!shaders[i]) {
 					return false;
 				}
-				SDL_GPUColorTargetDescription target{};
-				target.format = (i == 0 || i == 1 || i == 3) ? SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT
-															 : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+				SDL_GPUColorTargetDescription descriptions[4]{};
+				const Uint32                  count = algorithm != Algorithm::ScaleFX && i == 0 ? 2 : 1;
+				for (Uint32 k = 0; k < count; ++k) {
+					descriptions[k].format = algorithm == Algorithm::ScaleFX
+													 ? ((i == 0 || i == 1 || i == 3) ? SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT
+																					 : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM)
+											 : i == 0 ? SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT
+													  : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+				}
 				SDL_GPUGraphicsPipelineCreateInfo pi{};
 				pi.vertex_shader                         = vertex;
-				pi.fragment_shader                       = shaders[size_t(i)];
+				pi.fragment_shader                       = shaders[i];
 				pi.primitive_type                        = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-				pi.target_info.num_color_targets         = 1;
-				pi.target_info.color_target_descriptions = &target;
-				pipelines[size_t(i)]                     = SDL_CreateGPUGraphicsPipeline(device, &pi);
-				if (!pipelines[size_t(i)]) {
+				pi.target_info.num_color_targets         = count;
+				pi.target_info.color_target_descriptions = descriptions;
+				pipelines[i]                             = SDL_CreateGPUGraphicsPipeline(device, &pi);
+				if (!pipelines[i]) {
 					return false;
 				}
 			}
@@ -202,7 +288,11 @@ namespace ScaleFX {
 		}
 #endif
 	public:
-		explicit GPU(SDL_Renderer* r) : renderer(r) {}
+		explicit GPU(SDL_Renderer* r, Algorithm a = Algorithm::ScaleFX) : renderer(r), algorithm(a) {}
+
+		Algorithm method() const {
+			return algorithm;
+		}
 
 		GPU(const GPU&)            = delete;
 		GPU& operator=(const GPU&) = delete;
@@ -219,7 +309,7 @@ namespace ScaleFX {
 				return false;
 			}
 			auto* d = SDL_GetGPURendererDevice(r);
-			return d && (SDL_GetGPUShaderFormats(d) & SDL_GPU_SHADERFORMAT_SPIRV);
+			return Shaders::supports(d);
 #else
 			(void)r;
 			return false;
@@ -245,15 +335,19 @@ namespace ScaleFX {
 
 		// Dirty is an output-damage rectangle in source coordinates; caller must
 		// expand actual source edits by six pixels, as for the CPU implementation.
-		bool update(SDL_Surface* input, SDL_Rect dirty, int f) {
+		bool update(SDL_Surface* input, SDL_Rect dirty, int f, SDL_Rect content = {0, 0, 0, 0}, SDL_Point origin = {-1, -1}) {
 #if SDL_VERSION_ATLEAST(3, 4, 0)
 			if (failed || !available(renderer)) {
 				return false;
 			}
-			if (!input || input->format != SDL_PIXELFORMAT_INDEX8 || (f != 3 && f != 4 && f != 6)) {
+			if (!input || input->format != SDL_PIXELFORMAT_INDEX8
+				|| (algorithm == Algorithm::ScaleFX ? (f != 3 && f != 4 && f != 6) : (f < 2 || f > 4))) {
 				return false;
 			}
 
+			if (origin.x < 0 || origin.y < 0) {
+				origin = {dirty.x, dirty.y};
+			}
 			bool ok = false;
 			try {
 				ok = [&] {
@@ -290,11 +384,37 @@ namespace ScaleFX {
 						const Uint8 bytes[] = {c.r, c.g, c.b, Uint8(i)};
 						SDL_memcpy(&colours[i], bytes, 4);
 					}
+					int left = width, top = height, right = -1, bottom = -1;
 					for (int y = input_area.y; y < input_area.y + input_area.h; ++y) {
 						const auto* row = static_cast<const Uint8*>(input->pixels) + y * input->pitch;
 						auto*       dst = upload.data() + size_t(y) * size_t(width);
 						for (int x = input_area.x; x < input_area.x + input_area.w; ++x) {
-							dst[x] = colours[row[x]];
+							const auto value = colours[row[x]];
+							if (dst[x] != value) {
+								left   = std::min(left, x);
+								top    = std::min(top, y);
+								right  = std::max(right, x);
+								bottom = std::max(bottom, y);
+								dst[x] = value;
+							}
+						}
+					}
+					// Scenes can request a full repaint for every mouse movement.
+					// Reuse retained ScaleFX output when source/palette are unchanged;
+					// otherwise restrict full repaint requests to the actual edits.
+					if (!changed && algorithm == Algorithm::ScaleFX) {
+						if (right < left) {
+							return true;
+						}
+						if (dirty.x == 0 && dirty.y == 0 && dirty.w == width && dirty.h == height) {
+							dirty.x      = std::max(0, left - radius);
+							dirty.y      = std::max(0, top - radius);
+							dirty.w      = std::min(width, right + radius + 1) - dirty.x;
+							dirty.h      = std::min(height, bottom + radius + 1) - dirty.y;
+							input_area.x = std::max(0, dirty.x - radius);
+							input_area.y = std::max(0, dirty.y - radius);
+							input_area.w = std::min(width, dirty.x + dirty.w + radius) - input_area.x;
+							input_area.h = std::min(height, dirty.y + dirty.h + radius) - input_area.y;
 						}
 					}
 					if (!SDL_FlushRenderer(renderer)) {
@@ -304,13 +424,17 @@ namespace ScaleFX {
 					if (!mapped) {
 						return false;
 					}
-					for (int y = input_area.y; y < input_area.y + input_area.h; ++y) {
+					// Align damage rows for D3D12 except on Metal versions
+					// that require tight packing. Palette/LUT offsets stay aligned.
+					const size_t pixel_bytes = size_t(input_area.w) * sizeof(uint32_t);
+					const size_t row_bytes   = tight_upload_rows ? pixel_bytes : (pixel_bytes + 255) & ~size_t(255);
+					for (int row = 0; row < input_area.h; ++row) {
 						SDL_memcpy(
-								mapped + size_t(y * width + input_area.x) * 4, upload.data() + size_t(y * width + input_area.x),
-								size_t(input_area.w) * 4);
+								mapped + size_t(row) * row_bytes, upload.data() + size_t(input_area.y + row) * width + input_area.x,
+								pixel_bytes);
 					}
-					if (changed) {
-						auto* distances = mapped + size_t(width) * size_t(height) * 4;
+					if (changed && algorithm == Algorithm::ScaleFX) {
+						auto* distances = mapped + palette_offset;
 						for (size_t a = 0; a < 256; ++a) {
 							for (size_t b = 0; b <= a; ++b) {
 								if (!changed_entries[a] && !changed_entries[b]) {
@@ -322,6 +446,23 @@ namespace ScaleFX {
 							}
 						}
 						SDL_memcpy(distances, this->distances.data(), 256 * 256 * sizeof(float));
+					}
+
+					if (algorithm != Algorithm::ScaleFX) {
+						if (changed) {
+							auto* dst = mapped + palette_offset;
+							for (size_t i = 0; i < 256; ++i) {
+								auto        c       = palette[i];
+								const Uint8 bytes[] = {c.r, c.g, c.b, 255};
+								SDL_memcpy(dst + i * 4, bytes, 4);
+							}
+						}
+						if (!initialized) {
+							auto* lut = reinterpret_cast<float*>(mapped + palette_offset + 256 * 256 * sizeof(float));
+							for (size_t i = 0; i < sizeof(Shaders::hq_lookup) / sizeof(Shaders::hq_lookup[0]); ++i) {
+								lut[i] = float(Shaders::hq_lookup[i]);
+							}
+						}
 					}
 					SDL_UnmapGPUTransferBuffer(device, transfer);
 					auto* commands = SDL_AcquireGPUCommandBuffer(device);
@@ -335,9 +476,9 @@ namespace ScaleFX {
 					}
 					SDL_GPUTextureTransferInfo transfer_info{};
 					transfer_info.transfer_buffer = transfer;
-					transfer_info.offset          = Uint32(size_t(input_area.y * width + input_area.x) * 4);
-					transfer_info.pixels_per_row  = width;
-					transfer_info.rows_per_layer  = height;
+					transfer_info.offset          = 0;
+					transfer_info.pixels_per_row  = Uint32(row_bytes / 4);
+					transfer_info.rows_per_layer  = input_area.h;
 					SDL_GPUTextureRegion region{};
 					region.texture = source;
 					region.x       = input_area.x;
@@ -349,22 +490,94 @@ namespace ScaleFX {
 					if (changed) {
 						SDL_GPUTextureTransferInfo mt{};
 						mt.transfer_buffer = transfer;
-						mt.offset          = Uint32(size_t(width) * size_t(height) * 4);
+						mt.offset          = Uint32(palette_offset);
 						mt.pixels_per_row  = 256;
-						mt.rows_per_layer  = 256;
+						mt.rows_per_layer  = algorithm == Algorithm::ScaleFX ? 256 : 1;
 						SDL_GPUTextureRegion mr{};
 						mr.texture = metrics;
-						mr.w = mr.h = 256;
-						mr.d        = 1;
+						mr.w       = 256;
+						mr.h       = algorithm == Algorithm::ScaleFX ? 256 : 1;
+						mr.d       = 1;
 						SDL_UploadToGPUTexture(copy, &mt, &mr, false);
 					}
+					if (algorithm != Algorithm::ScaleFX && !initialized) {
+						SDL_GPUTextureTransferInfo lt{};
+						lt.transfer_buffer = transfer;
+						lt.offset          = Uint32(palette_offset + 256 * 256 * sizeof(float));
+						lt.pixels_per_row  = 512;
+						lt.rows_per_layer  = 384;
+						SDL_GPUTextureRegion lr{};
+						lr.texture = lookup;
+						lr.w       = 512;
+						lr.h       = 384;
+						lr.d       = 1;
+						SDL_UploadToGPUTexture(copy, &lt, &lr, false);
+					}
 					SDL_EndGPUCopyPass(copy);
+					if (algorithm != Algorithm::ScaleFX) {
+						if (content.w <= 0 || content.h <= 0) {
+							content = {0, 0, width, height};
+						}
+						int params[]
+								= {width, height, f, int(algorithm), width, content.y + content.h, origin.x, origin.y, 0, 0, 0, 0};
+						// Two 128-bit colour targets stay within the 32-byte
+						// attachment budget of older mobile Metal GPUs. Larger
+						// patterns are emitted in two groups before resolving.
+						const int groups = f == 2 ? 1 : 2;
+						for (int draw = 0; draw <= groups; ++draw) {
+							const int stage = draw < groups ? 0 : 1;
+							params[8]       = draw;
+							SDL_GPUColorTargetInfo colours[4]{};
+							const int              count = stage == 0 ? 2 : 1;
+							for (int k = 0; k < count; ++k) {
+								colours[k].texture  = stage == 1 && full_draws ? scratch : targets[stage == 0 ? draw * 2 + k : 4];
+								colours[k].load_op  = initialized ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_DONT_CARE;
+								colours[k].store_op = SDL_GPU_STOREOP_STORE;
+							}
+							auto* pass = SDL_BeginGPURenderPass(commands, colours, count, nullptr);
+							if (!pass) {
+								SDL_CancelGPUCommandBuffer(commands);
+								return false;
+							}
+							SDL_BindGPUGraphicsPipeline(pass, pipelines[stage]);
+							SDL_GPUTextureSamplerBinding bindings[4]{};
+							if (stage == 0) {
+								bindings[0] = {source, sampler};
+								bindings[1] = {metrics, sampler};
+								bindings[2] = {lookup, sampler};
+							} else {
+								for (int k = 0; k < 4; ++k) {
+									bindings[k] = {targets[k], sampler};
+								}
+							}
+							SDL_BindGPUFragmentSamplers(pass, 0, bindings, stage == 0 ? 3 : 4);
+							SDL_PushGPUFragmentUniformData(commands, 0, params, sizeof params);
+							const int       multiplier = stage == 0 ? 1 : f;
+							SDL_GPUViewport viewport{0, 0, float(width * multiplier), float(height * multiplier), 0, 1};
+							SDL_SetGPUViewport(pass, &viewport);
+							SDL_Rect clip{dirty.x * multiplier, dirty.y * multiplier, dirty.w * multiplier, dirty.h * multiplier};
+							if (full_draws) {
+								clip = {0, 0, width * multiplier, height * multiplier};
+							}
+							SDL_SetGPUScissor(pass, &clip);
+							SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+							SDL_EndGPURenderPass(pass);
+						}
+						if (!submit(commands, dirty, f)) {
+							return false;
+						}
+						initialized = true;
+						return true;
+					}
 					const int params[] = {width, height, f, -1};
 					for (int i = 0; i < 5; ++i) {
 						const int halo = i == 0 ? 5 : i == 1 ? 4 : i == 2 ? 3 : 0;
 						SDL_Rect  clip{std::max(0, dirty.x - halo), std::max(0, dirty.y - halo), 0, 0};
 						clip.w = std::min(width, dirty.x + dirty.w + halo) - clip.x;
 						clip.h = std::min(height, dirty.y + dirty.h + halo) - clip.y;
+						if (full_draws) {
+							clip = {0, 0, width, height};
+						}
 						if (i == 4) {
 							clip.x *= f;
 							clip.y *= f;
@@ -372,7 +585,7 @@ namespace ScaleFX {
 							clip.h *= f;
 						}
 						SDL_GPUColorTargetInfo target{};
-						target.texture  = targets[size_t(i)];
+						target.texture  = i == 4 && full_draws ? scratch : targets[size_t(i)];
 						target.load_op  = initialized ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_DONT_CARE;
 						target.store_op = SDL_GPU_STOREOP_STORE;
 						auto* pass      = SDL_BeginGPURenderPass(commands, &target, 1, nullptr);
@@ -395,18 +608,18 @@ namespace ScaleFX {
 						SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 						SDL_EndGPURenderPass(pass);
 					}
-					if (!SDL_SubmitGPUCommandBuffer(commands)) {
+					if (!submit(commands, dirty, f)) {
 						return false;
 					}
 					initialized = true;
 					return true;
 				}();
 			} catch (const std::bad_alloc&) {
-				SDL_SetError("ScaleFX GPU upload allocation failed");
+				SDL_SetError("GPU scaler upload allocation failed");
 			}
 			if (!ok) {
 				failed = true;
-				SDL_Log("ScaleFX GPU unavailable; using CPU: %s", SDL_GetError());
+				SDL_Log("GPU scaler unavailable; using CPU: %s", SDL_GetError());
 				release();
 				std::vector<uint32_t>().swap(upload);
 			}
@@ -415,6 +628,8 @@ namespace ScaleFX {
 			(void)input;
 			(void)dirty;
 			(void)f;
+			(void)content;
+			(void)origin;
 			return false;
 #endif
 		}

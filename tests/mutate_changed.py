@@ -369,7 +369,8 @@ def run_tests(copy, build, timeout, cxx):
     binary = Path(build) / "unit-tests"
     if binary.exists():
         binary.unlink()
-    env = dict(os.environ, BUILD_DIR=str(build), CXX=cxx)
+    # One sanitizer rebuild per mutant would double the cost of every verdict.
+    env = dict(os.environ, BUILD_DIR=str(build), CXX=cxx, SANITIZE="0")
     try:
         result = subprocess.run(["bash", RUNNER], cwd=copy, env=env, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:

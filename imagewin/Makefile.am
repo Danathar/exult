@@ -50,14 +50,32 @@ libimagewin_la_SOURCES += \
 	scale_scalefx.h \
 	scalefx_gpu.h \
 	scalefx_gpu_ui.h \
-	shaders/scalefx_spirv.h \
+	scaler_shaders.h \
+	shaders/scalers_spirv.h \
+	shaders/scalers_metal.h \
+	shaders/scalers_dxil.h \
+	shaders/scalers_hq_lut.h \
 	scale_xbr.cc \
 	scale_xbr.h
 endif
 endif
 
 EXTRA_DIST = \
+	tests/validate_spirv.py \
+	tests/validate_metal.py \
+	tests/run_gpu_tests.ps1 \
+	tests/test_gpu_fallback.cc \
+	tests/test_shader_selection.cc \
+	tests/run_gpu_tests.sh \
+	shaders/LICENSE.scalers \
 	tests/test_gpu_lifecycle.cc \
+	tests/test_gpu_scalers.cc \
+	tests/scaler_reference.h \
+	tests/scaler_reference.cc \
+	tests/hq_reference.cc \
+	shaders/generate_scalers.py \
+	shaders/scalers.frag \
+	shaders/scalers-output.frag \
 	tests/test_scalefx_gpu_ui.cc \
 	shaders/scalefx-reduce.frag \
 	shaders/scalefx-matte.frag \

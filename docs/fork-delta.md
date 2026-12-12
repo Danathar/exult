@@ -34,10 +34,14 @@ conflict whenever one of them merged; separate files do not.
 - **Format.** A heading linking the PR (or PRs, when a later one extends the
   same fix), then three bullets: **Files** (backticked paths), **Reason** and
   **Upstream status**. Copy an existing file.
-- **Upstream status** is one of `not reported`, `reported <link>`, or
-  `fixed upstream in <commit>`.
+- **Upstream status** is one of `not reported`, `reported <link>`,
+  `fixed upstream in <commit>`, or `fixed upstream in <commit>, fork differs`.
 - **Delete the file** at sync time once upstream fixed the same bug and the
   sync took upstream's version (status `fixed upstream in <commit>`).
+- **Keep the file** when its status is `fixed upstream in <commit>, fork differs`:
+  upstream fixed the bug but the fork still carries code upstream lacks. Put
+  what the fork keeps in **Reason**. Delete the entry only once the fork's
+  extra code is gone.
 - Keep the reason to one line; the PR holds the detail.
 
 To find the entry for a file, search the folder: `grep -l 'files/utils.cc'
