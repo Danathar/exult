@@ -295,7 +295,7 @@ public:
 			if (available < len) {
 				failed = true;
 			}
-			std::memcpy(b, buf_ptr, std::min<size_t>(available, len));
+			std::memcpy(b, buf_ptr, len);
 		}
 		buf_ptr += len;
 	}

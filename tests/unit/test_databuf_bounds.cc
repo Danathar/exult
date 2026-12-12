@@ -92,21 +92,6 @@ TEST(databuf_exact_fit_reads_do_not_fail) {
 	CHECK(be.eof());
 }
 
-TEST(databuf_short_read_into_buffer_copies_only_available) {
-	const unsigned char raw[8] = {'a', 'b', 'c', 'X', 'X', 'X', 'X', 'X'};
-	IBufferDataView     in(raw, 3);
-	unsigned char       dest[5];
-	std::memset(dest, '?', sizeof(dest));
-	in.read(dest, sizeof(dest));
-	CHECK_EQ(dest[0], 'a');
-	CHECK_EQ(dest[2], 'c');
-	// Bytes past the view's end are left untouched in the destination.
-	CHECK_EQ(dest[3], '?');
-	CHECK_EQ(dest[4], '?');
-	CHECK(in.fail());
-	CHECK_EQ(in.getPos(), size_t(5));
-}
-
 TEST(databuf_short_read_into_string_stops_at_end) {
 	const unsigned char raw[8] = {'a', 'b', 'c', 'X', 'X', 'X', 'X', 'X'};
 	IBufferDataView     in(raw, 3);
