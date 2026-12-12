@@ -78,3 +78,9 @@ done
 # Run from the build dir: some tests create temporary files in the CWD.
 cd "$build"
 ./unit-tests
+
+# The ScaleFX scaler regression test has its own main() and opens its fixtures
+# by repository-relative path, so it is a separate binary run from the root.
+"$cxx" "${flags[@]}" "${includes[@]}" "$root/imagewin/tests/test_scalefx.cc" -o "$build/test-scalefx"
+cd "$root"
+"$build/test-scalefx"

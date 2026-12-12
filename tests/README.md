@@ -11,6 +11,10 @@ Builds `tests/unit/*.cc` together with a handful of SDL-free product sources
 `files/databuf.h`, `files/endianio.h`, then runs them. It needs only a C++17
 compiler; autotools is not involved. The build defines `_GLIBCXX_ASSERTIONS`,
 so an out-of-range `std::string_view` or `std::vector` access aborts the run.
+It then builds `imagewin/tests/test_scalefx.cc` (the ScaleFX scaler compared
+against the fixtures next to it) as a separate binary and runs it from the
+repository root. The SDL-based GPU tests in `imagewin/tests/run_gpu_tests.sh`
+are not run here.
 
 ```sh
 tests/run-unit-tests.sh                 # g++
