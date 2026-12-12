@@ -28,7 +28,9 @@ thread either way.
 - [ ] The PR targets `Danathar/exult` `master`, and nothing in it or its text
       asks for action on `exult/exult`.
 - [ ] Risk tier identified ([risk-tiers.md](risk-tiers.md)): reviewed at the
-      depth of the most sensitive path touched. Tier 3 needs the owner.
+      depth of the most sensitive path touched. Tier 3 merges on CI plus the
+      hive's reviewer; only the paths under "Owner review" in
+      [risk-tiers.md](risk-tiers.md#owner-review) need the owner.
 - [ ] No game data or copyrighted assets (`static/`, `gamedat/`, original
       `*.flx`, extracted sprites or music) and no credentials.
 - [ ] `COPYING` untouched; copied-in code carries a compatible licence.
