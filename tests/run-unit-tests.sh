@@ -96,6 +96,19 @@ build_and_run() {
 
 build_and_run "$build"
 
+# The ScaleFX scaler regression test has its own main() and opens its fixtures
+# (imagewin/tests/*.txt) by repository-relative path, so it is a separate binary
+# run from the repository root. It asserts, so NDEBUG must stay undefined. -MMD is
+# left off so the mutation check's view of the unit build does not change.
+scalefx_flags=()
+for flag in "${flags[@]}"; do
+	[ "$flag" = -MMD ] || scalefx_flags+=("$flag")
+done
+echo "== ScaleFX scaler regression test =="
+mkdir -p "$build"
+"$cxx" "${scalefx_flags[@]}" "${includes[@]}" "$root/imagewin/tests/test_scalefx.cc" -o "$build/test-scalefx"
+(cd "$root" && "$build/test-scalefx")
+
 if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	echo "== Second pass: AddressSanitizer and UndefinedBehaviorSanitizer =="
 	# Leaks are not checked yet: the leak count is not known. abort_on_error and
