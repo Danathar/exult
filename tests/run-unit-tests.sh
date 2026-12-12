@@ -6,6 +6,15 @@
 #   CXX=clang++ tests/run-unit-tests.sh
 #   COVERAGE=1 tests/run-unit-tests.sh   # add --coverage (used by coverage-gate.yml)
 #   BUILD_DIR=/some/dir tests/run-unit-tests.sh   # default: ${TMPDIR:-/tmp}/exult-unit-tests
+#   SANITIZE=0 tests/run-unit-tests.sh   # skip the AddressSanitizer pass (see below)
+#
+# Runs the tests twice: a plain build, then the same tests built with
+# AddressSanitizer and UndefinedBehaviorSanitizer in "$BUILD_DIR-asan", so an
+# out-of-bounds access or use-after-free that the plain build survives by luck
+# fails the run. Leak checking is off for now. The second pass is skipped when
+# SANITIZE=0 and for COVERAGE=1 runs (the coverage gate, which only measures
+# lines). The mutation check (tests/mutate_changed.py) sets SANITIZE=0 because it
+# rebuilds once per mutant.
 #
 # Exits non-zero if the build fails or any check fails.
 set -euo pipefail
@@ -57,24 +66,41 @@ support_sources=(
 )
 tests=("$root"/tests/unit/*.cc)
 
-mkdir -p "$build"
-# Stale coverage counters from a previous run would skew the measurement.
-rm -f "$build"/*.gcda
+# build_and_run DIR [FLAG...]: build every source with the common flags plus FLAG...,
+# then run the tests from DIR. --coverage applies to the product sources only.
+build_and_run() {
+	local dir=$1
+	shift
+	local extra=("$@")
+	mkdir -p "$dir"
+	# Stale coverage counters from a previous run would skew the measurement.
+	rm -f "$dir"/*.gcda
 
-objs=()
-for src in "${sources[@]}" "${tests[@]}"; do
-	obj="$build/$(basename "$src").o"
-	"$cxx" "${flags[@]}" ${coverage[@]+"${coverage[@]}"} "${includes[@]}" -c "$src" -o "$obj"
-	objs+=("$obj")
-done
-for src in "${support_sources[@]}"; do
-	obj="$build/$(basename "$src").o"
-	"$cxx" "${flags[@]}" "${includes[@]}" -c "$src" -o "$obj"
-	objs+=("$obj")
-done
+	local objs=() src obj
+	for src in "${sources[@]}" "${tests[@]}"; do
+		obj="$dir/$(basename "$src").o"
+		"$cxx" "${flags[@]}" ${extra[@]+"${extra[@]}"} ${coverage[@]+"${coverage[@]}"} "${includes[@]}" -c "$src" -o "$obj"
+		objs+=("$obj")
+	done
+	for src in "${support_sources[@]}"; do
+		obj="$dir/$(basename "$src").o"
+		"$cxx" "${flags[@]}" ${extra[@]+"${extra[@]}"} "${includes[@]}" -c "$src" -o "$obj"
+		objs+=("$obj")
+	done
 
-"$cxx" "${flags[@]}" ${coverage[@]+"${coverage[@]}"} "${objs[@]}" -o "$build/unit-tests"
+	"$cxx" "${flags[@]}" ${extra[@]+"${extra[@]}"} ${coverage[@]+"${coverage[@]}"} "${objs[@]}" -o "$dir/unit-tests"
 
-# Run from the build dir: some tests create temporary files in the CWD.
-cd "$build"
-./unit-tests
+	# Run from the build dir: some tests create temporary files in the CWD.
+	(cd "$dir" && ./unit-tests)
+}
+
+build_and_run "$build"
+
+if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
+	echo "== Second pass: AddressSanitizer and UndefinedBehaviorSanitizer =="
+	# Leaks are not checked yet: the leak count is not known. abort_on_error and
+	# halt_on_error make the first report fail the run.
+	export ASAN_OPTIONS="detect_leaks=0:abort_on_error=1${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
+	export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1${UBSAN_OPTIONS:+:$UBSAN_OPTIONS}"
+	build_and_run "$build-asan" -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
+fi

@@ -16,7 +16,15 @@ so an out-of-range `std::string_view` or `std::vector` access aborts the run.
 tests/run-unit-tests.sh                 # g++
 CXX=clang++ tests/run-unit-tests.sh     # clang
 COVERAGE=1 tests/run-unit-tests.sh      # add --coverage (used by the coverage gate)
+SANITIZE=0 tests/run-unit-tests.sh      # plain pass only
 ```
+
+The script runs the tests twice: the plain build, then the same tests built with
+AddressSanitizer and UndefinedBehaviorSanitizer (`-fsanitize=address,undefined`,
+`-fno-sanitize-recover=undefined`) in `<build dir>-asan`, so an out-of-bounds read or
+use-after-free that the plain build survives by luck fails the run. Leak checking is
+off (`detect_leaks=0`). `COVERAGE=1` and `SANITIZE=0` skip the second pass; the
+mutation check sets `SANITIZE=0` because it rebuilds once per mutant.
 
 The build goes to `${TMPDIR:-/tmp}/exult-unit-tests` unless `BUILD_DIR` is set.
 The harness is a small assert-based one in `tests/unit/harness.h` (`TEST(name)`,
