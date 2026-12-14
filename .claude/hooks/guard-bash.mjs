@@ -61,9 +61,17 @@
 //     `git` names, which a branch can commit too.
 //   - The builtins that assign the variable an operand names, when the name is
 //     HOME, XDG_CONFIG_HOME, PATH, a GIT_CONFIG_* name or a word the shell
-//     rewrites into a name: read, mapfile/readarray, `printf -v`, the variable
-//     of a for/select loop, getopts, and let; and an arithmetic command or
-//     expansion (`(( PATH = 1 ))`, `$(( HOME = 1 ))`) that names one of them.
+//     rewrites into a name: read, mapfile/readarray, `printf -v`, `wait -p`,
+//     the variable of a for/select loop, getopts, and let; and an arithmetic
+//     command or expansion (`(( PATH = 1 ))`, `$(( HOME = 1 ))`, `$[ HOME = 1 ]`)
+//     that names one of them.
+//   - The other ways bash assigns one of those names: an array element
+//     (`PATH[0]=10`), a descriptor variable (`exec {HOME}>file`), a nameref
+//     (`declare -n r=HOME; r=/tmp`, also `local -n` and `typeset -n`), a value
+//     that is arithmetic (`declare -i n=HOME=1`, `n=HOME=5` after `declare -i n`,
+//     `[[ x=HOME=1 -eq 1 ]]`) and a parameter expansion's substring offset,
+//     length or default (`${x:HOME=1}`, `${HOME:=/tmp}`). `eval` runs in this
+//     shell, so what it exports or assigns counts for the commands after it.
 //   - `git --shallow-file FILE`, which reads FILE and can print its first line.
 //   - Removing or overwriting the GIT_CONFIG_* variables that .claude/
 //     settings.json uses to set safe.bareRepository=explicit: `unset`,
@@ -82,6 +90,9 @@
 //     stay inside and are fine. git's own `git -C DIR` (each one, chained)
 //     and `env -C DIR` / `env --chdir=DIR` are read the same way: git is
 //     refused unless DIR stays inside (`git -C tests`); `env -C /tmp ls` runs.
+//     After an earlier command of the same line (`ln -s / t; git -C t diff`,
+//     `mv out tests && git -C tests diff`), which may have made DIR a link out
+//     of the tree, only the project folder itself stays inside, as for `cd`.
 //     `unshare -w DIR` / `--wd=DIR` and `nsenter --wd=DIR` are read the same way.
 //     So is `find START -execdir|-okdir git ...`, which runs git in the folder
 //     holding each match: START (also after `find --`) and its parent must
@@ -467,8 +478,10 @@ const CONFIG_HOME_ENV = ['HOME', 'XDG_CONFIG_HOME'];
 // PATH picks the program `git` names, so `PATH=planted:$PATH git log` runs a
 // planted/git that a branch committed.
 const GIT_REACH_ENV = [...CONFIG_HOME_ENV, 'PATH'];
-// `NAME+=value` appends to NAME and is read here as the name `NAME+`.
-const baseName = (name) => (name.endsWith('+') ? name.slice(0, -1) : name);
+// `NAME+=value` appends to NAME and is read here as the name `NAME+`, and
+// `NAME[0]=value` assigns the array element that is NAME itself for a name
+// bash keeps as a plain variable (`PATH[0]=10` sets PATH).
+const baseName = (name) => name.replace(/\[[\s\S]*\]\+?$/, '').replace(/\+$/, '');
 const reachesGit = (name) => GIT_REACH_ENV.includes(baseName(name));
 
 // .claude/settings.json sets safe.bareRepository=explicit through
@@ -513,8 +526,11 @@ function blockSettingsEnvOverwrite(name, what) {
     );
 }
 
-// A statement or declare operand that sets a variable git reads this way.
-const overwritesGitEnv = (name) => name.includes('GIT_CONFIG') || reachesGit(name);
+// A statement or declare operand that sets a variable git reads this way. The
+// subscript of an element assignment is arithmetic (`a[HOME=7]=x` sets HOME),
+// so a name with a subscript that mentions one of them is refused too.
+const overwritesGitEnv = (name) =>
+    name.includes('GIT_CONFIG') || reachesGit(name) || (name.includes('[') && ARITHMETIC_NAME.test(name.slice(name.indexOf('['))));
 
 // A name a builtin operand assigns (`read NAME`, `printf -v NAME`, `for NAME
 // in`): one git reads, or a word the shell rewrites into a name this hook
@@ -531,12 +547,93 @@ function assignedNameRefusal(cmd, name) {
 // instead; a name that is only read is refused too, which only over-refuses.
 const ARITHMETIC = /\(\(([\s\S]*?)\)\)/g;
 const ARITHMETIC_NAME = /(?:^|\W)(XDG_CONFIG_HOME|HOME|PATH)(?!\w)|GIT_CONFIG/;
+
+// Text bash reads as arithmetic that assigns one of those names: `HOME=1`,
+// `PATH+=x`, `HOME++`, `--PATH`, at the start of the text or after anything
+// that is not part of a name. Used where a name is read only if it is
+// assigned (an integer variable's value, a `[[ a -eq b ]]` operand, a
+// substring offset, an array subscript); a name that is only read passes.
+const ASSIGNED_NAMES = 'XDG_CONFIG_HOME|HOME|PATH|GIT_CONFIG\\w*';
+const ARITHMETIC_ASSIGNMENT = new RegExp(
+    `(?:^|\\W)(${ASSIGNED_NAMES})\\s*(?:(?:[-+*/%&|^]|<<|>>)?=(?!=)|\\+\\+|--)|(?:\\+\\+|--)\\s*(${ASSIGNED_NAMES})(?!\\w)`
+);
+/** The name arithmetic in `text` assigns, or null. */
+function arithmeticAssignment(text) {
+    const hit = ARITHMETIC_ASSIGNMENT.exec(text);
+    return hit === null ? null : (hit[1] ?? hit[2]);
+}
+
+// The body of each `${...}` and `$[...]` in the command, nested ones included.
+// A parameter expansion's substring offset and length and its array subscript
+// are arithmetic (`${x:HOME=1}`, `${x:0:HOME=1}`), `$[ ]` is the old spelling
+// of `$(( ))`, and `${NAME:=word}` / `${NAME=word}` assign NAME.
+function expansionBodies(command, open, closer) {
+    const bodies = [];
+    for (let at = command.indexOf(open); at !== -1; at = command.indexOf(open, at + 2)) {
+        let depth = 1;
+        let j = at + 2;
+        for (; j < command.length && depth > 0; j++) {
+            if (command[j] === open[1]) depth++;
+            else if (command[j] === closer) depth--;
+        }
+        bodies.push(command.slice(at + 2, depth === 0 ? j - 1 : j));
+    }
+    return bodies;
+}
+const PARAMETER_ASSIGNS = new RegExp(`^(${ASSIGNED_NAMES})(?:\\[[^\\]]*\\])?:?=`);
+
 function arithmeticRefusal(command) {
     for (const [, body] of command.matchAll(ARITHMETIC)) {
         const hit = ARITHMETIC_NAME.exec(body);
         if (hit) return blockSettingsEnvOverwrite(hit[1] ?? 'GIT_CONFIG', `((${body}))`);
     }
+    for (const body of expansionBodies(command, '$[', ']')) {
+        const hit = ARITHMETIC_NAME.exec(body);
+        if (hit) return blockSettingsEnvOverwrite(hit[1] ?? 'GIT_CONFIG', `$[${body}]`);
+    }
+    for (const body of expansionBodies(command, '${', '}')) {
+        const name = arithmeticAssignment(body) ?? PARAMETER_ASSIGNS.exec(body)?.[1];
+        if (name) return blockSettingsEnvOverwrite(name, `\${${body}}`);
+    }
     return null;
+}
+
+// `NAME[subscript]=value` is no assignment to isAssignment(), so the reader
+// takes it for a command name; it assigns NAME (`PATH[0]=10` sets PATH) and
+// its subscript is arithmetic. A descriptor variable (`{NAME}>file`,
+// `{NAME[subscript]}<<<x`) is assigned the number of the descriptor bash opens,
+// by any command and every redirection operator, and the reader leaves
+// `{NAME}` in the words of the command. A bare `{NAME}` word is refused for
+// a name git reads whether or not a redirection follows, which only over-refuses.
+const ELEMENT_ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)\[([\s\S]*)\]\+?=/;
+const DESCRIPTOR_VARIABLE = /^\{([A-Za-z_][A-Za-z0-9_]*)(?:\[([\s\S]*)\])?\}$/;
+function indirectAssignmentRefusal(words) {
+    let leading = true;
+    for (const word of words) {
+        const element = ELEMENT_ASSIGNMENT.exec(word);
+        if (leading && element && (overwritesGitEnv(element[1]) || ARITHMETIC_NAME.test(element[2]))) {
+            return blockSettingsEnvOverwrite(element[1], word);
+        }
+        if (!element && !isAssignment(word) && !KEYWORDS.has(word)) leading = false;
+        const descriptor = DESCRIPTOR_VARIABLE.exec(word);
+        if (descriptor && (overwritesGitEnv(descriptor[1]) || /[$`]/.test(descriptor[2] ?? '') || ARITHMETIC_NAME.test(descriptor[2] ?? ''))) {
+            return blockSettingsEnvOverwrite(descriptor[1], `${word} redirection`);
+        }
+    }
+    return null;
+}
+
+// The names `wait -p NAME` assigns: it unsets NAME, then sets it to the job
+// it waited for. Options stand first, one letter each, and -p takes the rest of
+// its word or else the next word (`-p NAME`, `-fnp NAME`, `-pNAME`).
+function waitVariables(args) {
+    for (let k = 0; k < args.length; k++) {
+        const a = args[k];
+        if (a === '--' || a.length < 2 || !a.startsWith('-')) break;
+        const p = a.indexOf('p', 1);
+        if (p !== -1) return [p + 1 < a.length ? a.slice(p + 1) : args[k + 1]];
+    }
+    return [];
 }
 
 // The checkout a directory change has to stay inside: the project, else the
@@ -620,7 +717,8 @@ function leavingDirectory(dirs, state) {
     state.root ??= checkoutRoot(state.cwd);
     let from = state.cwd;
     for (const dir of dirs) {
-        if (!staysInCheckout('cd', dir, from, state.root, false)) return dir ?? '';
+        // An earlier command of the line may have made `dir` a link out of the tree.
+        if (!staysInCheckout('cd', dir, from, state.root, false, state.changed === true)) return dir ?? '';
         from = resolve(from ?? process.cwd(), dir);
     }
     return null;
@@ -1805,7 +1903,7 @@ function checkUnlistedProgram(w, inlineEnv, state) {
 function checkSegment(words, state) {
     spend();
     const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
-    const redirected = checkRedirectSource(stdinFrom) ?? checkRedirectTargets(words.outs);
+    const redirected = checkRedirectSource(stdinFrom) ?? checkRedirectTargets(words.outs) ?? indirectAssignmentRefusal(words);
     if (redirected) return redirected;
     let w = words.slice();
     const inlineEnv = {};
@@ -1816,6 +1914,9 @@ function checkSegment(words, state) {
         while (w.length && (isAssignment(w[0]) || KEYWORDS.has(w[0]) || w[0] === 'function' || w[0] === 'coproc')) {
             if (isAssignment(w[0])) {
                 const eq = w[0].indexOf('=');
+                // An integer variable's value is arithmetic (`declare -i n; n=HOME=5`).
+                const arithmetic = arithmeticAssignment(w[0].slice(eq + 1));
+                if (arithmetic !== null) return blockSettingsEnvOverwrite(arithmetic, w[0]);
                 inlineEnv[w[0].slice(0, eq)] = w[0].slice(eq + 1);
             }
             // `function NAME { CMD; }`: the body follows the name. `coproc NAME { CMD; }`
@@ -1901,7 +2002,27 @@ function checkSegment(words, state) {
         w = expandWrapperOptions(cmd, w);
         // Look through the wrapper to the command it runs: skip its own options
         // (and their values), NAME=value words, and operands such as timeout's duration.
-        const idx = wrapperTarget(w);
+        // `command` is the exception: wrapperTarget reads a -v/-V anywhere in the line as
+        // `command -v` (lookup only), so `command printf -v HOME 1` or `command sudo -v true`
+        // would look like a lookup and skip every check. Only the options `command` itself
+        // takes (the leading -p/-v/-V words, up to `--` or the first operand) make it a lookup.
+        let idx;
+        if (cmd === 'command') {
+            let k = 1;
+            let lookup = false;
+            for (; k < w.length; k++) {
+                if (w[k] === '--') {
+                    k++;
+                    break;
+                }
+                if (!/^-[a-zA-Z]+$/.test(w[k])) break;
+                if (/[vV]/.test(w[k])) lookup = true;
+            }
+            while (k < w.length && isAssignment(w[k])) k++;
+            idx = lookup || k >= w.length ? -1 : k;
+        } else {
+            idx = wrapperTarget(w);
+        }
         // `unshare -w DIR` / `nsenter --wd=DIR` start the command in DIR as well.
         if (cmd === 'unshare' || cmd === 'nsenter') {
             state = startedIn(wrapperWorkDirs(cmd, w.slice(1, idx === -1 ? w.length : idx)), `${cmd} -w`, state);
@@ -1952,11 +2073,26 @@ function checkSegment(words, state) {
     if (['export', 'declare', 'typeset', 'local', 'readonly'].includes(cmd)) {
         const unexports = args.some((a) => (cmd === 'export' && /^-[a-zA-Z]*n/.test(a)) || /^\+[a-zA-Z]*x/.test(a));
         const exports = cmd === 'export' || args.some((a) => /^-[a-zA-Z]*x/.test(a));
+        // `declare -n r=HOME; r=/tmp` assigns HOME through the reference r. The
+        // target of a nameref can be named later (`declare -n r; r=HOME`), so
+        // one whose target is not spelled out as a plain name git ignores is refused.
+        const reference = cmd !== 'export' && cmd !== 'readonly' && args.some((a) => /^-[a-zA-Z]*n/.test(a));
         for (const a of args) {
             if (a.startsWith('-') || a.startsWith('+')) continue;
             const eq = a.indexOf('=');
             const name = eq === -1 ? a : a.slice(0, eq);
             if (!exports && eq !== -1 && overwritesGitEnv(name)) return blockSettingsEnvOverwrite(name, `${cmd} ${a}`);
+            // An integer variable's value is arithmetic (`declare -i n=HOME=1`).
+            if (cmd !== 'export' && eq !== -1) {
+                const arithmetic = arithmeticAssignment(a.slice(eq + 1));
+                if (arithmetic !== null) return blockSettingsEnvOverwrite(arithmetic, `${cmd} ${a}`);
+            }
+            if (reference) {
+                const target = eq === -1 ? undefined : a.slice(eq + 1);
+                if (target === undefined || overwritesGitEnv(target) || /[$`*?[{]/.test(target)) {
+                    return blockSettingsEnvOverwrite(target === undefined || !overwritesGitEnv(target) ? 'GIT_CONFIG' : target, `${cmd} ${a}`);
+                }
+            }
             if (unexports && removesSettingsEnv(name)) {
                 const flags = args.filter((o) => o.startsWith('-') || o.startsWith('+'));
                 return blockSettingsEnvRemoval([cmd, ...flags, a].join(' '));
@@ -1983,11 +2119,19 @@ function checkSegment(words, state) {
                 ? [args[0]]
                 : cmd === 'getopts'
                   ? [args[args[0] === '--' ? 2 : 1]]
-                  : [];
+                  : cmd === 'wait'
+                    ? waitVariables(args)
+                    : [];
     for (const name of assigned) {
         // `for ((i = 0; ...))` names no variable: the reader splits the arithmetic off.
         const r = name === undefined ? null : assignedNameRefusal(cmd === 'printf' ? 'printf -v' : cmd, name);
         if (r) return r;
+    }
+    // Both sides of a `[[ a -eq b ]]` number comparison are arithmetic, so the
+    // comparison can assign (`[[ x=HOME=1 -eq 1 ]]`); a word of it that assigns is refused.
+    if (cmd === '[[') {
+        const name = args.map(arithmeticAssignment).find((n) => n !== null);
+        if (name !== undefined) return blockSettingsEnvOverwrite(name, `[[ ${args.join(' ')}`);
     }
     if (cmd === 'let') {
         const expr = args.find((a) => /(?:^|\W)(?:HOME|XDG_CONFIG_HOME|PATH)\b/.test(a) || a.includes('GIT_CONFIG') || a.includes('$'));
@@ -2119,7 +2263,9 @@ function checkSegment(words, state) {
         if (runsDownload(args.join(' '))) {
             return block('Blocked: `eval "$(curl ...)"` runs downloaded code that nobody reviewed.');
         }
-        return checkCommand(args.join(' '), nested());
+        // eval runs its words in this shell, so what it exports, unsets or
+        // changes is the state of the commands after it.
+        return checkCommand(args.join(' '), state);
     }
     if (cmd === 'systemd-run' || cmd === 'flatpak-spawn' || cmd === 'bwrap') {
         // Checked as any program this hook does not step over is: every later
