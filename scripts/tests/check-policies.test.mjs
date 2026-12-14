@@ -860,6 +860,22 @@ test('codeowners: an owner-review file no entry matches fails', () => {
     assert.ok(!v.some((x) => /file "COPYING"/.test(x)), v.join('|'));
 });
 
+test('codeowners: a tier whose review is owner needs an owner entry for each path', () => {
+    // No tier of this repository is owner-reviewed today (the owner keeps
+    // owner_paths instead), so the tier rule is only reached through a fixture.
+    const owned = '/backend/migrations/ @Danathar\n/Dockerfile @Danathar\n';
+    assert.deepEqual(checkCodeowners(RISK_FIXTURE, owned, '@Danathar'), []);
+    const v = checkCodeowners(RISK_FIXTURE, '/Dockerfile @someone-else\n', '@Danathar');
+    assert.match(v.join('\n'), /tier 1 path "backend\/migrations\/\*\*" needs an entry "\/backend\/migrations\/ @Danathar"/);
+    assert.match(v.join('\n'), /tier 1 path "Dockerfile" needs an entry "\/Dockerfile @Danathar"/);
+    // The ci-reviewed tier needs no entry of its own.
+    assert.ok(!v.some((x) => /docs/.test(x)), v.join('|'));
+    // A file in the owner-reviewed tier is checked against its last matching entry.
+    const f = checkCodeowners(RISK_FIXTURE, `${owned}Dockerfile\n`, '@Danathar', ['Dockerfile', 'backend/migrations/1.sql', 'docs/a.md']);
+    assert.match(f.join('\n'), /tier 1 file "Dockerfile" ends up with no owner/);
+    assert.ok(!f.some((x) => /file "backend|file "docs/.test(x)), f.join('|'));
+});
+
 test('codeowners: checkAll reports a later entry that overrides the owner', () => {
     const v = run({ '.github/CODEOWNERS': `${CODEOWNERS}COPY*\n`, COPYING: 'licence text\n' });
     assert.ok(v.some((x) => /file "COPYING" ends up with no owner/.test(x)), v.join('|'));
