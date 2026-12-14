@@ -849,6 +849,36 @@ test('codeowners: a later entry that takes a Tier 3 file off the owner fails', (
     assert.deepEqual(checkCodeowners(config, `${CODEOWNERS}/tests/ @someone-else\n`, config.owner, files), []);
 });
 
+test('codeowners: an owner-reviewed tier needs an entry for each path and for each file', () => {
+    // The real risk-config.json has no tier with review "owner" (Tier 3 is
+    // reviewed by the hive), so this is the only test that feeds checkCodeowners
+    // such a tier. RISK_FIXTURE tier 1 is owner-reviewed, tier 2 is ci-reviewed.
+    const owned = '/backend/migrations/ @Danathar\n/Dockerfile @Danathar\n';
+    assert.deepEqual(checkCodeowners(RISK_FIXTURE, owned, '@Danathar'), []);
+    // Tier path with no entry at all.
+    const noMigrations = checkCodeowners(RISK_FIXTURE, '/Dockerfile @Danathar\n', '@Danathar');
+    assert.deepEqual(noMigrations, ['.github/CODEOWNERS: tier 1 path "backend/migrations/**" needs an entry "/backend/migrations/ @Danathar"']);
+    // Tier path whose entry names someone else.
+    const wrongOwner = checkCodeowners(RISK_FIXTURE, '/backend/migrations/ @someone-else\n/Dockerfile @Danathar\n', '@Danathar');
+    assert.match(wrongOwner.join('\n'), /tier 1 path "backend\/migrations\/\*\*" needs an entry/);
+    // A ci-reviewed tier path needs no entry.
+    assert.ok(!checkCodeowners(RISK_FIXTURE, owned, '@Danathar').some((x) => /docs/.test(x)));
+    assert.ok(!noMigrations.some((x) => /docs/.test(x)), noMigrations.join('|'));
+    // A file of the owner-reviewed tier whose last matching entry has no owner.
+    const files = ['backend/migrations/001.sql', 'Dockerfile', 'docs/index.md'];
+    assert.deepEqual(checkCodeowners(RISK_FIXTURE, owned, '@Danathar', files), []);
+    const unowned = checkCodeowners(RISK_FIXTURE, `${owned}*.sql\n`, '@Danathar', files);
+    assert.equal(unowned.length, 1, unowned.join('|'));
+    assert.match(unowned[0], /tier 1 file "backend\/migrations\/001\.sql" ends up with no owner: .*"\*\.sql"/);
+    const taken = checkCodeowners(RISK_FIXTURE, `${owned}/backend/ @someone-else\n`, '@Danathar', files);
+    assert.match(taken.join('\n'), /tier 1 file "backend\/migrations\/001\.sql" ends up with @someone-else/);
+    // A file of that tier that no entry matches.
+    const unmatched = checkCodeowners(RISK_FIXTURE, '/Dockerfile @Danathar\n', '@Danathar', files);
+    assert.match(unmatched.join('\n'), /tier 1 file "backend\/migrations\/001\.sql" matches no entry/);
+    // A ci-reviewed file is never reported, whatever its entries say.
+    assert.ok(!checkCodeowners(RISK_FIXTURE, `${owned}/docs/ @someone-else\n`, '@Danathar', files).some((x) => /docs\/index\.md/.test(x)));
+});
+
 test('codeowners: an owner-review file no entry matches fails', () => {
     const config = JSON.parse(RISK);
     const v = checkCodeowners(config, '/COPYING @Danathar\n', config.owner, ['COPYING', '.github/rulesets/master.json', 'gamedat.cc', 'AGENTS.md', 'README.md']);
