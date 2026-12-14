@@ -2002,7 +2002,27 @@ function checkSegment(words, state) {
         w = expandWrapperOptions(cmd, w);
         // Look through the wrapper to the command it runs: skip its own options
         // (and their values), NAME=value words, and operands such as timeout's duration.
-        const idx = wrapperTarget(w);
+        // `command` is the exception: wrapperTarget reads a -v/-V anywhere in the line as
+        // `command -v` (lookup only), so `command printf -v HOME 1` or `command sudo -v true`
+        // would look like a lookup and skip every check. Only the options `command` itself
+        // takes (the leading -p/-v/-V words, up to `--` or the first operand) make it a lookup.
+        let idx;
+        if (cmd === 'command') {
+            let k = 1;
+            let lookup = false;
+            for (; k < w.length; k++) {
+                if (w[k] === '--') {
+                    k++;
+                    break;
+                }
+                if (!/^-[a-zA-Z]+$/.test(w[k])) break;
+                if (/[vV]/.test(w[k])) lookup = true;
+            }
+            while (k < w.length && isAssignment(w[k])) k++;
+            idx = lookup || k >= w.length ? -1 : k;
+        } else {
+            idx = wrapperTarget(w);
+        }
         // `unshare -w DIR` / `nsenter --wd=DIR` start the command in DIR as well.
         if (cmd === 'unshare' || cmd === 'nsenter') {
             state = startedIn(wrapperWorkDirs(cmd, w.slice(1, idx === -1 ? w.length : idx)), `${cmd} -w`, state);
