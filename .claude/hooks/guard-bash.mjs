@@ -155,6 +155,18 @@
 //   - A redirection to or from `.env` / `.env.*` (`> .env`, `< .env`), behind
 //     any command, and one whose last path segment the shell expands, since it
 //     could become `.env` (`2>"$LOG"`, `>$(printf .env)`, `<.en?`).
+//   Pre-approved commands (git, make, ./configure, clang-format, shellcheck,
+//   `bash -n`)
+//   - A redirection that writes a file on one of them, whatever the file
+//     (`git log -1 >notes.txt`, `make -n >>.git/config`, `shellcheck --version
+//     >.claude/hooks/guard-bash.mjs`, a read-write `1<>notes.txt`): the shell
+//     opens it before the command starts. 2>&1, >&2 and >/dev/null are fine.
+//   - Input redirected onto one of them from outside the checkout (`git log
+//     --stdin <~/.git-credentials`, `bash -n <../x`).
+//   - shellcheck or `bash -n` naming a file outside the checkout (`shellcheck
+//     ~/.aws/credentials`, `bash -n /tmp/x`), shellcheck's --check-sourced
+//     (`-a`, `-xa`, `--check-sou`), SHELLCHECK_OPTS (inline or exported) and
+//     shellcheck under xargs, which all print lines of files nobody named.
 //
 // Parsing notes: redirections (`>log`, `2>&1`, `&>f`, `<file`) end the word and
 // are not arguments. Quoted heredoc bodies are data. Wrappers (env, timeout,
@@ -200,7 +212,7 @@ import { fileURLToPath } from 'node:url';
 import {
     ARGUMENT_ONLY_PROGRAMS, arithmeticAsText, BRACE_INNERMOST, braceForms, braceSequence, BUDGET_MS, changesDirectory, CHDIR, COMMAND_STRING_SEPARATORS, commandNameReader,
     closeParen, commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, fishScripts, GIT_EXEC_OPTION,
-    GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, GLOB, globMatches, isAssignment, KEYWORDS,
+    GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, GLOB, globMatches, isAssignment, KEYWORDS, longOptionPrefixes,
     MAX_BRACE_FORMS, MAX_UNLISTED_INNER, OverBudget, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv, SAFE_ENV, SHELLS, spend, startBudget,
     tokenize, unquoted, walkExpanded, WATCHED_ENV, WRAPPERS, wrapperTarget,
 } from './shell-reader.mjs';
@@ -1227,7 +1239,10 @@ const XARGS_SAFE = new Set([
     'shellcheck', 'grep', 'egrep', 'fgrep', 'cat', 'wc', 'ls', 'head', 'tail', 'sort', 'uniq', 'echo', 'printf', 'true',
     'basename', 'dirname', 'stat', 'file',
 ]);
-const XARGS_OPAQUE = (cmd) => !XARGS_SAFE.has(cmd);
+// shellcheck reads and quotes the files it is given, and under xargs their names
+// are read at run time (`echo ~/.pypirc | xargs shellcheck`), so checkerRefusal()
+// cannot see them: it is refused under xargs as well.
+const XARGS_OPAQUE = (cmd) => !XARGS_SAFE.has(cmd) || cmd === 'shellcheck';
 
 /**
  * The texts a literal `echo`/`printf` writes, to be analysed one by one ([] for
@@ -1530,6 +1545,115 @@ function checkRedirectTargets(outs) {
 function checkRedirectSource(stdinFrom) {
     if (stdinFrom === undefined || !namesPrivateConfig(stdinFrom)) return null;
     return block(`Blocked: a redirection from \`${stdinFrom}\` can expose private configuration (.env), or its source cannot be read before the shell expands it.`);
+}
+
+// ---------------------------------------------------------------------------
+// Pre-approved commands: the files their redirections open and a checker reads
+// ---------------------------------------------------------------------------
+
+/**
+ * The name of a command .claude/settings.json lets run with no prompt that a
+ * segment runs, or null: git (every subcommand), make, ./configure,
+ * clang-format, shellcheck and a shell under -n (`bash -n`).
+ */
+function approvedCommand(cmd, args) {
+    if (cmd === 'git' || cmd === 'shellcheck' || cmd === 'configure' || cmd === 'clang-format' || MAKERS.has(cmd)) return cmd;
+    return SHELLS.has(cmd) && args.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a)) ? `${cmd} -n` : null;
+}
+
+/**
+ * Whether a write redirection's target is a file the shell opens for writing.
+ * The shared reader keeps only the word after the operator, so `2>&1`, `>&2`
+ * and `>&-` (which copy or close a descriptor) leave a number or `-` here;
+ * those and /dev/null write no file.
+ */
+const writesPath = (target) => !/^\d+-?$/.test(target) && target !== '-' && target !== '/dev/null';
+
+/**
+ * Whether a file a pre-approved command reads may lie outside the checkout:
+ * an absolute path that does not resolve inside it, a `~` word, a word the
+ * shell expands first (`$HOME/x`, a substitution) or a `..` component.
+ * /dev/null is fine.
+ */
+function readsOutside(word, cwd) {
+    if (word === '/dev/null') return false;
+    if (isAbsolute(word)) return !staysInCheckout('cd', word, cwd, checkoutRoot(cwd));
+    return word.startsWith('~') || /[$`]/.test(word) || word.split('/').includes('..');
+}
+
+const REDIRECT_ADVICE =
+    'Read the output on stdout or pipe it (2>&1, >&2 and >/dev/null are fine), and redirect input only from a ' +
+    'file inside the checkout (</dev/null is fine).';
+
+/**
+ * A redirection on a pre-approved command. The shell opens a write target
+ * before the command starts, so `git log -1 >.claude/hooks/guard-bash.mjs`,
+ * `make -n >>.git/config` or `shellcheck --version 1<>notes.txt` would
+ * truncate or change any file, the hook and git's config included, under an
+ * allow rule meant for a read. An input redirection from outside the checkout
+ * hands the command a file it prints: `git log --stdin <~/.git-credentials`
+ * prints each line it cannot read as a revision.
+ */
+function approvedRedirectRefusal(name, words, cwd) {
+    const written = (words.outs ?? []).find(writesPath);
+    if (written !== undefined) {
+        return block(
+            `Blocked: \`>${written}\` on \`${name}\`: the shell opens that file for writing before ${name} starts, so a ` +
+                `pre-approved command would overwrite it. ${REDIRECT_ADVICE}`
+        );
+    }
+    if (words.stdinFrom !== undefined && readsOutside(words.stdinFrom, cwd)) {
+        return block(
+            `Blocked: \`<${words.stdinFrom}\` on \`${name}\` reads a file that may lie outside this checkout, and its lines ` +
+                `can reach the output past the Read deny rules. ${REDIRECT_ADVICE}`
+        );
+    }
+    return null;
+}
+
+// shellcheck's short options that take a value, attached or in the next word.
+const SHELLCHECK_VALUE_LETTERS = 'CefioPsSW';
+// --check-sourced and every prefix of it shellcheck accepts (`--check-sou`).
+const CHECK_SOURCED_LONG = new RegExp(`^${longOptionPrefixes('check-sourced', 2)}`);
+
+/** Whether a short-option word of shellcheck holds -a (`-a`, `-xa`), before any letter that takes a value. */
+function clusterChecksSourced(word) {
+    if (!/^-[^-]/.test(word)) return false;
+    for (const letter of word.slice(1)) {
+        if (letter === 'a') return true;
+        if (SHELLCHECK_VALUE_LETTERS.includes(letter)) return false;
+    }
+    return false;
+}
+
+/**
+ * shellcheck and `bash -n` print the lines they report on, so a file they
+ * read outside the checkout (`shellcheck ~/.aws/credentials`, `bash -n
+ * /tmp/x`) reaches the output. shellcheck's --check-sourced (`-a`, `-xa`,
+ * `--check-sou`) also reports on every file a script sources (`source
+ * ./.env`), and SHELLCHECK_OPTS, inline or exported, adds options and file
+ * operands nobody sees on the line.
+ */
+function checkerRefusal(name, args, env, cwd) {
+    if (name === 'shellcheck') {
+        if (env.SHELLCHECK_OPTS !== undefined) {
+            return block('Blocked: SHELLCHECK_OPTS adds options and files to shellcheck that this hook cannot see. Run shellcheck without it.');
+        }
+        const sourced = args.find((a) => CHECK_SOURCED_LONG.test(a) || clusterChecksSourced(a));
+        if (sourced !== undefined) {
+            return block(
+                `Blocked: \`shellcheck ${sourced}\` turns on --check-sourced, which reports on the lines of every file a ` +
+                    'script sources (.env included). Run shellcheck without -a.'
+            );
+        }
+    }
+    const outside = args.find((a) => !a.startsWith('-') && readsOutside(a, cwd));
+    return outside === undefined
+        ? null
+        : block(
+              `Blocked: \`${name} ${outside}\` reads a file that may lie outside this checkout and prints its lines past ` +
+                  'the Read deny rules. Check only files inside the checkout, named without ~, $ or ..'
+          );
 }
 
 const OVERWRITERS = new Set(['truncate', 'tee', 'cp', 'install', 'ln', 'rsync', 'dd', 'sed', 'sort']);
@@ -2065,6 +2189,13 @@ function checkSegment(words, state) {
     // anything it changes stays inside it, as in a real subshell.
     const nested = () => Object.create(state);
     const env = { ...(state.exportedEnv ?? {}), ...inlineEnv };
+    // A command the allow rules pre-approve: its redirections, and the files a checker reads.
+    const approved = approvedCommand(cmd, args);
+    if (approved !== null) {
+        const checker = approved === 'shellcheck' || approved === `${cmd} -n`;
+        const refusal = approvedRedirectRefusal(approved, words, state.cwd) ?? (checker ? checkerRefusal(approved, args, env, state.cwd) : null);
+        if (refusal) return refusal;
+    }
 
     // `export -n NAME` and `declare +x NAME` un-export NAME, and an operand
     // that assigns (`declare GIT_CONFIG_COUNT=0`, `readonly ...`) overwrites it.
@@ -2149,6 +2280,8 @@ function checkSegment(words, state) {
             if (/^(GIT_CONFIG_|GIT_SSH)/i.test(name) || WATCHED_ENV.test(name) || (eq !== -1 && reachesGit(name))) {
                 (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
             }
+            // An exported SHELLCHECK_OPTS reaches every later shellcheck; see checkerRefusal().
+            if (name === 'SHELLCHECK_OPTS') (state.exportedEnv ??= {})[name] = a;
         }
         return null;
     }

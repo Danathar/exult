@@ -28,8 +28,8 @@ delete NO_PROJECT_ENV.CLAUDE_PROJECT_DIR;
 
 const allowed = [
     // writes that do not land on game data, and copying game data out
-    'git log > /tmp/exult-log.txt',
-    'make -j8 > build.log 2>&1',
+    'cat README > /tmp/exult-log.txt',
+    'make -j8 2>&1 | tee build.log',
     'make check 2>/dev/null',
     'git diff >&2',
     'cp gamedat/exult00bg.sav /tmp/backup/',
@@ -53,9 +53,9 @@ const allowed = [
     // a value that looks like an option belongs to the option before it (#484)
     'sort --key -o gamedat/x README',
     'sort --files0-from -o gamedat/x',
-    'git log > content/demo/static.txt',
+    'cat README > content/demo/static.txt',
     // `static/` is game data at the repository root only, not at the filesystem root
-    'git log > /static/x',
+    'cat README > /static/x',
     // build and test entry points
     'tests/run-unit-tests.sh',
     'tests/e2e/run.sh',
@@ -84,7 +84,23 @@ const allowed = [
     'node scripts/check-policies.mjs',
     'bash -n tests/e2e/run.sh',
     'shellcheck tests/e2e/run.sh',
-    'git ls-files "*.sh" | xargs shellcheck',
+    'git ls-files "*.cc" | xargs wc -l',
+    // a pre-approved checker on files inside the checkout, and its options' values
+    'shellcheck -x tests/e2e/run.sh',
+    'shellcheck tests/e2e/*.sh',
+    'shellcheck -s bash tests/e2e/run.sh',
+    'shellcheck -sbash tests/e2e/run.sh',
+    'shellcheck --color=never tests/e2e/run.sh',
+    'bash -n tests/e2e/run.sh </dev/null',
+    // -a is bash's allexport here, not shellcheck's --check-sourced
+    'bash -n -a tests/e2e/run.sh',
+    // a pre-approved command's descriptors, /dev/null and input from inside the checkout
+    'git log --stdin </dev/null',
+    'git log --stdin < README.md',
+    'git log -1 >&-',
+    'make check 2>&1',
+    // a write redirection on a command that is not pre-approved
+    'bash tests/e2e/run.sh > out.log',
     // read-only git
     'git status --short',
     'git log --oneline -20',
@@ -338,11 +354,11 @@ const allowed = [
     'git log -G "\\${X}"',
     'git log --grep="\\`id\\`"',
     // redirections that cannot reach .env
-    'git log -1 > out.log',
+    'cat README > out.log',
     'git diff 2>/dev/null',
     // a parameter before a literal last segment, and a glob without a leading dot
     'cmake --build build > "$TMPDIR/build.log" 2>&1',
-    'git log -1 > ${TMPDIR}/out.log',
+    'cat README > ${TMPDIR}/out.log',
     'ls > *.txt',
     'echo x > /tmp/*.log',
     // no more brace groups than are read, and a brace group or backtick in a comment
@@ -358,6 +374,36 @@ const allowed = [
 ];
 
 const blocked = [
+    // a write redirection on a pre-approved command, whatever the file
+    'git log > /tmp/exult-log.txt',
+    'git log -1 > out.log',
+    'git log -1 > ${TMPDIR}/out.log',
+    'timeout 5 git log -1 > out.log',
+    'git log -1 1<>notes.txt',
+    'make -j8 > build.log 2>&1',
+    'make check 2>&1 >out.txt',
+    './configure --enable-tools > config.out',
+    'clang-format --dry-run exult.cc > out.txt',
+    'shellcheck tests/e2e/run.sh > out.txt',
+    'bash -n tests/e2e/run.sh > out.txt',
+    // input from outside the checkout on a pre-approved command
+    'git log --stdin < /etc/passwd',
+    'git log --stdin < ~/.netrc',
+    'git log --stdin < "$HOME/.netrc"',
+    'git log --stdin < ../x',
+    'bash -n < /tmp/x',
+    // a checker reading outside the checkout, under xargs, or with --check-sourced
+    'shellcheck /etc/passwd',
+    'shellcheck ~/.ssh/config',
+    'bash -n ~/.bashrc',
+    'git ls-files "*.sh" | xargs shellcheck',
+    'shellcheck -a tests/e2e/run.sh',
+    'shellcheck -xa tests/e2e/run.sh',
+    'shellcheck --ch -x tests/e2e/run.sh',
+    'shellcheck --check-sourced tests/e2e/run.sh',
+    'SHELLCHECK_OPTS=-a shellcheck tests/e2e/run.sh',
+    'env SHELLCHECK_OPTS=-a shellcheck tests/e2e/run.sh',
+    'export SHELLCHECK_OPTS=-a; shellcheck tests/e2e/run.sh',
     // wrong repository
     'gh pr create --base master --head b --title t',
     'gh issue create --title t --body b',
@@ -1387,6 +1433,13 @@ test('checkCommand returns null for allowed and an object for blocked commands',
 
 test('tokenize splits segments and drops redirections', () => {
     assert.deepEqual(tokenize('a b && c d > out 2>&1; e').map((s) => [...s]), [['a', 'b'], ['c', 'd'], ['e']]);
+});
+
+test('tokenize reads a read-write redirection as both input and output', () => {
+    const [segment] = tokenize('cat 1<>notes.txt');
+    assert.deepEqual([...segment], ['cat']);
+    assert.equal(segment.stdinFrom, 'notes.txt');
+    assert.deepEqual(segment.outs, ['notes.txt']);
 });
 
 test('tokenize decodes ANSI-C and locale quoting as the shell does', () => {
