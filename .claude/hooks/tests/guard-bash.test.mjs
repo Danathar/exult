@@ -394,6 +394,9 @@ const allowed = [
     "export CXX=g++; CXX+=' -O2'; make -e all",
     "export CXX=g++; export CXX+=' -O2'; make -e all",
     'declare -n r=FOO; r=x; make -e all',
+    // re-pointing a nameref assigns nothing: the exported variable it named before keeps its value
+    'export CXX=g++; declare -n r=CXX; declare -n r=FOO; make -e all',
+    "export CXX=g++; declare -n r=CXX; declare -n r=FOO; r='$(shell id)'; make -e all",
     'export MAKEFLAGS=-j8; make check',
     'MAKEFILES=local.mk make check',
 ];
@@ -1500,6 +1503,7 @@ const blocked = [
     "set -a; declare -n r=CXX; r='$(shell id)'; make -e all",
     "export CXX=g++; declare -n r=CXX; export r='$(shell id)'; make -e all",
     "export CXX=g++; declare -n r=CXX; declare -n s=r; s='$(shell id)'; make -e all",
+    "export CXX=g++; declare -n r=FOO; declare -n r=CXX; r='$(shell id)'; make -e all",
     "export CXX=g++; CXX=$(printf '%s' '$(shell id)'); make -e all",
     "CXX='$(shell id)' MAKEFLAGS=e make all",
     "MAKESHELL=/bin/x make -e all",

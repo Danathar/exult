@@ -2393,7 +2393,9 @@ function checkSegment(words, state) {
             const name = eq === -1 ? a : a.slice(0, eq);
             if (!exports && eq !== -1 && overwritesGitEnv(name)) return blockSettingsEnvOverwrite(name, `${cmd} ${a}`);
             // `declare CXX=...` / `readonly CXX=...` reassigns an exported CXX.
-            if (!exports && eq !== -1) recordAssignment(state, name, a.slice(eq + 1));
+            // `declare -n r=NAME` only points the reference r at NAME: it assigns nothing, so a
+            // re-point (`declare -n r=FOO` after `declare -n r=CXX`) must not overwrite CXX.
+            if (!exports && !reference && eq !== -1) recordAssignment(state, name, a.slice(eq + 1));
             // An integer variable's value is arithmetic (`declare -i n=HOME=1`).
             if (cmd !== 'export' && eq !== -1) {
                 const arithmetic = arithmeticAssignment(a.slice(eq + 1));
