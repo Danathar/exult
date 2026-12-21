@@ -371,6 +371,19 @@ const allowed = [
     // a harmless here-string stays allowed
     'cat <<< "hello"',
     'cat <<< "$(git log -1)"',
+    // ordinary make builds: options, goals and definitions that run nothing chosen on the command line
+    'make -j4 -C build check',
+    "make -k -s distcheck V=1 CXXFLAGS='-O2 -g'",
+    'make -f Makefile.common all',
+    'make --file=Makefile check',
+    'make -Oline -j8',
+    'make -I include -W foo.cc',
+    'make CC=gcc CXX=g++ all',
+    'make DESTDIR=/tmp/stage',
+    'make -e check',
+    'make -- V=1',
+    'MAKEFLAGS=-j8 make',
+    'make MAKEFLAGS=-s',
 ];
 
 const blocked = [
@@ -1395,6 +1408,34 @@ const blocked = [
     'echo "$(cat <(<f); sudo true)"',
     'x=$(case x in x) cat;; esac<<<y)\ngit push origin main -f',
     'echo "$(true <|case y in y) sudo true;; esac)"',
+    // pre-approved make told on its command line to run or write what the caller chooses
+    "make --eval='x: ; @git push --force' x",
+    "make --eval 'x: ; @make install' x",
+    "make -E 'x: ; @rm -rf gamedat' x",
+    "make -sE'x: ; @id' x",
+    "make --ev='x: ; @id' x",
+    "timeout 60 make --eval='x: ; @id' x",
+    "make -f - x <<< 'x: ; @git push --force'",
+    'make -f /dev/stdin x',
+    'make --file=- x',
+    'make -sf- x',
+    'make --makefile /dev/fd/0 x',
+    'gmake -f /proc/self/fd/0 x',
+    "make 'X!=git push --force'",
+    "make 'X != id'",
+    "make 'X:=$(shell git push --force)'",
+    "make 'X=${file >.claude/hooks/guard-bash.mjs,}'",
+    'make SHELL=/bin/echo all',
+    "make '.SHELLFLAGS=-c id #' all",
+    "make 'override SHELL:=/bin/x'",
+    "make 'MAKEFLAGS=--eval=x:;@id' x",
+    "MAKEFLAGS='--eval=x:;@id' make x",
+    "MAKEFLAGS='sE x:;@id' make x",
+    "export MAKEFLAGS='-E x:;@id'; make x",
+    'GNUMAKEFLAGS=-f- make x',
+    // a command string a make definition carries is checked as though it stood alone
+    'make \'CXX=sh -c "git push --force" #\' all',
+    "make CC='git push --force;' all",
 ];
 
 for (const command of allowed) {
@@ -1725,6 +1766,13 @@ test('behind an unlisted program the refusal names the program', () => {
     const r = run('setarch x86_64 sudo true');
     assert.equal(r.status, 2);
     assert.match(r.stderr, /guard-bash: Blocked: `setarch` runs a command/);
+});
+
+test('a make option that runs a chosen command names make and the way out', () => {
+    const r = run("make --eval='x: ; @git push --force' x");
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /guard-bash: Blocked: `make --eval` makes make run a command/);
+    assert.match(r.stderr, /Put the rule in a makefile in the tree/);
 });
 
 test('a command still being read past the budget is refused, not left to the hook timeout', () => {

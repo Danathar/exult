@@ -126,6 +126,12 @@
 //     --install`, cmake install targets and `cmake -P cmake_install.cmake`,
 //     `ninja install`, `meson install`), whatever DESTDIR says:
 //     Exult's install hooks (update-mime-database, ...) also act on the host.
+//   - make (pre-approved) told on its command line to run or write what the
+//     caller chooses: `--eval`/`-E`, a makefile from stdin (`-f -`,
+//     `/dev/stdin`, `/dev/fd/N`), SHELL/.SHELLFLAGS/MAKESHELL definitions, a
+//     `!=` definition, `$(shell|eval|file|guile ...)` in a definition, and the
+//     same in MAKEFLAGS/GNUMAKEFLAGS; a command string a make word carries
+//     (`CXX='sh -c "..."'`) is checked as though it stood alone.
 //   - package managers that change the system: apt, dnf, yum, zypper, pacman,
 //     rpm-ostree, apk, brew, snap, flatpak, dpkg, rpm and similar, with an
 //     install/remove/upgrade style subcommand or option (abbreviations such as
@@ -1356,6 +1362,90 @@ function checkInstall(cmd, args) {
     );
 }
 
+// make is pre-approved in .claude/settings.json, so no prompt stands between
+// these and a command of the caller's choosing: `--eval`/`-E` adds a rule with
+// any recipe, `-f -` reads a makefile from stdin, SHELL and .SHELLFLAGS pick
+// what runs every recipe, a `!=` definition runs its value in a shell, and
+// `$(shell)`, `$(eval)`, `$(file)` and `$(guile)` in a definition run or write
+// when make expands it. The tree's makefiles need none of them on the command line.
+const MAKE_VALUE_SHORT = new Set(['C', 'E', 'I', 'W', 'f', 'o']);
+const MAKE_STDIN_FILE = /^(?:-|\/dev\/stdin|\/dev\/fd\/.*|\/proc\/[^/]+\/fd\/.*)$/;
+const MAKE_SHELL_VARIABLE = new Set(['SHELL', '.SHELLFLAGS', 'MAKESHELL']);
+const MAKE_RUNNING_FUNCTION = /\$[({]\s*(?:shell|eval|file|guile)\b/;
+const MAKE_FLAGS_VARIABLE = new Set(['MAKEFLAGS', 'GNUMAKEFLAGS']);
+
+/** Whether `--opt` names make's long option `full`, as getopt reads an abbreviation of at least `min` letters. */
+function makeLongOption(opt, full, min) {
+    return opt.length >= min && full.startsWith(opt);
+}
+
+/** The words of a MAKEFLAGS value as make reads them: a first word of bare letters is a short-option cluster. */
+function makeFlagsWords(value) {
+    const words = value.trim().split(/\s+/).filter(Boolean);
+    if (words[0] && !words[0].startsWith('-') && !words[0].includes('=')) words[0] = `-${words[0]}`;
+    return words;
+}
+
+/** A make command-line definition `NAME=value` (`:=`, `::=`, `+=`, `?=`, `!=`) as [, name, operator, value], or null. */
+function makeDefinition(word) {
+    return /^([^=]*?)\s*(:{1,3}|[+?!])?=([\s\S]*)$/.exec(word);
+}
+
+/** The refusal for a make option or definition that runs or writes what the caller chooses, or null. */
+function checkMake(cmd, args, env, depth = 0) {
+    const refuse = (what) =>
+        block(
+            `Blocked: \`${cmd} ${what}\` makes ${cmd} run a command or write a file named on its command line, and ` +
+                `${cmd} is pre-approved, so nothing would check it. Put the rule in a makefile in the tree and run its target.`
+        );
+    let options = true;
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (options && a === '--') {
+            options = false;
+            continue;
+        }
+        if (options && a.startsWith('--')) {
+            const eq = a.indexOf('=');
+            const opt = a.slice(2, eq === -1 ? undefined : eq);
+            if (makeLongOption(opt, 'eval', 2)) return refuse('--eval');
+            if (makeLongOption(opt, 'file', 2) || makeLongOption(opt, 'makefile', 3)) {
+                const value = eq === -1 ? args[++i] : a.slice(eq + 1);
+                if (value !== undefined && MAKE_STDIN_FILE.test(value)) return refuse(`--${opt} ${value}`);
+            }
+            continue;
+        }
+        if (options && /^-[^-]/.test(a)) {
+            for (let k = 1; k < a.length; k++) {
+                if (a[k] === 'E') return refuse('-E');
+                if (!MAKE_VALUE_SHORT.has(a[k])) continue;
+                const value = k + 1 < a.length ? a.slice(k + 1) : args[++i];
+                if (a[k] === 'f' && value !== undefined && MAKE_STDIN_FILE.test(value)) return refuse(`-f ${value}`);
+                break;
+            }
+            continue;
+        }
+        const definition = makeDefinition(a);
+        if (definition === null) continue;
+        const name = definition[1].replace(/^\s*(?:(?:override|export)\s+)*/, '').trim();
+        if (definition[2] === '!') return refuse(`'${name}!=...'`);
+        if (MAKE_SHELL_VARIABLE.has(name)) return refuse(`${name}=...`);
+        if (MAKE_RUNNING_FUNCTION.test(definition[3])) return refuse(`'${name}=$(...)'`);
+        if (MAKE_FLAGS_VARIABLE.has(name) && depth === 0) {
+            const r = checkMake(cmd, makeFlagsWords(definition[3]), {}, 1);
+            if (r) return r;
+        }
+    }
+    if (depth === 0) {
+        for (const name of MAKE_FLAGS_VARIABLE) {
+            if (typeof env[name] !== 'string') continue;
+            const r = checkMake(cmd, makeFlagsWords(env[name]), {}, 1);
+            if (r) return r;
+        }
+    }
+    return null;
+}
+
 const PKG_MANAGERS = new Set([
     'apt', 'apt-get', 'aptitude', 'dnf', 'dnf5', 'yum', 'zypper', 'pacman', 'yay', 'paru', 'rpm-ostree', 'apk', 'brew', 'snap',
     'flatpak', 'dpkg', 'rpm', 'port', 'pkg', 'nix-env', 'emerge', 'xbps-install', 'xbps-remove', 'transactional-update',
@@ -2282,6 +2372,8 @@ function checkSegment(words, state) {
             }
             // An exported SHELLCHECK_OPTS reaches every later shellcheck; see checkerRefusal().
             if (name === 'SHELLCHECK_OPTS') (state.exportedEnv ??= {})[name] = a;
+            // An exported MAKEFLAGS reaches every later make; see checkMake().
+            if (MAKE_FLAGS_VARIABLE.has(name)) (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
         }
         return null;
     }
@@ -2316,7 +2408,14 @@ function checkSegment(words, state) {
         );
     }
     if (cmd === 'node' || cmd === 'nodejs') return checkNode(cmd, args, env);
-    if (MAKERS.has(cmd) || ['ninja', 'meson', 'cmake', 'checkinstall'].includes(cmd)) return checkInstall(cmd, args);
+    if (MAKERS.has(cmd)) {
+        // Then as any other program: a command string a word carries
+        // (`CXX='sh -c "..."'`, `CC='git push --force;'`) is checked as though
+        // it stood alone; a definition's value is what a recipe runs.
+        const values = args.filter((a) => !a.startsWith('-')).map(makeDefinition).filter(Boolean).map((d) => d[3]);
+        return checkMake(cmd, args, env) ?? checkInstall(cmd, args) ?? checkUnlistedProgram([...w, ...values], inlineEnv, nested);
+    }
+    if (['ninja', 'meson', 'cmake', 'checkinstall'].includes(cmd)) return checkInstall(cmd, args);
     if (PKG_MANAGERS.has(cmd) || ['npm', 'pnpm', 'yarn', 'cargo', 'pip', 'pip3'].includes(cmd)) return checkPackages(cmd, args);
     if (DELETERS.has(cmd)) return checkDelete(cmd, args) ?? (cmd === 'find' ? checkFindExec(args, state) : null);
     if (OVERWRITERS.has(cmd)) return checkOverwrite(cmd, args);
