@@ -416,6 +416,8 @@
 		8A9EB723281878EC0025C639 /* sdlrwopsistream.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sdlrwopsistream.h; path = ../files/sdlrwopsistream.h; sourceTree = "<group>"; };
 		8A9EB724281878EC0025C639 /* sdlrwopsistream.cc */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = sdlrwopsistream.cc; path = ../files/sdlrwopsistream.cc; sourceTree = "<group>"; };
 		8AB0AE1B1CBEF522001DBB16 /* ignore_unused_variable_warning.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ignore_unused_variable_warning.h; sourceTree = "<group>"; };
+		8AC0DE0A2D1E4F5A00A1B2C3 /* saveinfo_checks.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = saveinfo_checks.h; sourceTree = "<group>"; };
+		8AC0DE0A2D1E4F5A00A1B2C4 /* weather_save.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = weather_save.h; sourceTree = "<group>"; };
 		8AB479E422AD1A5500BB3562 /* iOS Launch Screen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; path = "iOS Launch Screen.storyboard"; sourceTree = "<group>"; };
 		8AB47A1822AD4D5D00BB3562 /* Icon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = Icon.png; path = Images/Icon.png; sourceTree = "<group>"; };
 		8AB53D8A1C9CA0A90084C69D /* ShortcutBar_gump.cc */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = ShortcutBar_gump.cc; path = ../gumps/ShortcutBar_gump.cc; sourceTree = "<group>"; };
@@ -1106,6 +1108,8 @@
 				8AD2C46F1DF83918006D6005 /* ios_state.hpp */,
 				8AD2C46A1DF8390E006D6005 /* span.h */,
 				8AB0AE1B1CBEF522001DBB16 /* ignore_unused_variable_warning.h */,
+				8AC0DE0A2D1E4F5A00A1B2C3 /* saveinfo_checks.h */,
+				8AC0DE0A2D1E4F5A00A1B2C4 /* weather_save.h */,
 				E700DC2E1A6E2DBC006C8BE4 /* common_types.h */,
 				E700DC2F1A6E2DBC006C8BE4 /* exceptions.h */,
 				E700DC301A6E2DBC006C8BE4 /* gamma.h */,
