@@ -2181,11 +2181,25 @@ function checkUnlistedProgram(w, inlineEnv, state) {
 
 // A later assignment to a name that is exported (or any assignment once `set -a` is on) changes the
 // environment of a later `make -e`, so the value recorded for it is replaced (#605). A value the hook
-// cannot read (an expansion) is recorded as null, which `make -e` refuses.
-function recordAssignment(state, name, value) {
-    if (!/^[A-Za-z_]\w*$/.test(name)) return;
-    if (!state.allexport && !Object.hasOwn(state.exportedValues ?? {}, name)) return;
-    (state.exportedValues ??= {})[name] = typeof value === 'string' && !/[$`]/.test(value) ? value : null;
+// cannot read (an expansion) is recorded as null, which `make -e` refuses. `NAME+=value` appends to the
+// recorded value, or records null when that is not known. An assignment through a nameref
+// (`declare -n r=NAME; r=...`) sets NAME, whose new value is not read: null. `exporting` is an `export`
+// operand: it records the name whether or not it was exported before, and keeps the text of the value.
+function recordAssignment(state, name, value, exporting = false) {
+    const m = /^([A-Za-z_]\w*)(\+?)$/.exec(name);
+    if (!m) return;
+    let target = m[1];
+    let through = false;
+    for (let i = 0; i < 8 && Object.hasOwn(state.namerefs ?? {}, target); i++) {
+        target = state.namerefs[target];
+        through = true;
+    }
+    const values = state.exportedValues ?? {};
+    const tracked = Object.hasOwn(values, target);
+    if (!exporting && !state.allexport && !tracked) return;
+    const readable = !through && typeof value === 'string' && (exporting || !/[$`]/.test(value));
+    const previous = tracked ? values[target] : null;
+    (state.exportedValues ??= {})[target] = !readable ? null : m[2] === '+' ? (typeof previous === 'string' ? previous + value : null) : value;
 }
 
 function checkSegment(words, state) {
@@ -2391,6 +2405,10 @@ function checkSegment(words, state) {
                     return blockSettingsEnvOverwrite(target === undefined || !overwritesGitEnv(target) ? 'GIT_CONFIG' : target, `${cmd} ${a}`);
                 }
             }
+            // Later assignments to the reference set its target, which a later `make -e` reads (#605).
+            if (reference && eq !== -1 && /^[A-Za-z_]\w*$/.test(name) && /^[A-Za-z_]\w*$/.test(a.slice(eq + 1))) {
+                (state.namerefs ??= {})[name] = a.slice(eq + 1);
+            }
             if (unexports && removesSettingsEnv(name)) {
                 const flags = args.filter((o) => o.startsWith('-') || o.startsWith('+'));
                 return blockSettingsEnvRemoval([cmd, ...flags, a].join(' '));
@@ -2463,7 +2481,7 @@ function checkSegment(words, state) {
             if (MAKE_READING_VARIABLE.has(name)) (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
             // Any exported value is an environment variable of a later `make -e`. A bare `export NAME`
             // exports whatever NAME holds, set before or after: value unknown (null).
-            if (/^[A-Za-z_]\w*$/.test(name)) (state.exportedValues ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
+            recordAssignment(state, name, eq === -1 ? null : a.slice(eq + 1), true);
         }
         return null;
     }
