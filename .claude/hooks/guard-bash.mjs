@@ -1385,9 +1385,16 @@ const MAKE_LONG_VALUE_RE = new RegExp(
     '^(?:' +
         ['what-if', 'old-file', 'assume-old', 'new-file', 'assume-new', 'include-dir']
             .map((name) => longOptionPrefixes(name, 1))
+            // make's undocumented options that take a value. Their prefixes
+            // start where getopt can tell them apart: a shorter `--jobserver-`
+            // is an error and a shorter `--j` is `--jobs`, whose value is never
+            // the next word, so skipping a word after it would hide a flag.
+            .concat([['jobserver-auth', 11], ['jobserver-fds', 11], ['jobserver-style', 11], ['sync-mutex', 2]].map(([name, n]) => longOptionPrefixes(name, n)))
             .join('|') +
         ')'
 );
+// `--temp-stdin=FILE` is make's internal way to read FILE as a makefile.
+const MAKE_TEMP_STDIN = new RegExp(`^${longOptionPrefixes('temp-stdin', 2)}`);
 const MAKE_LONG_VALUE = { test: (a) => !a.includes('=') && MAKE_LONG_VALUE_RE.test(a) };
 // make's short options that take a value: the rest of the word or the next word.
 const MAKE_VALUE_LETTERS = 'CEfIoW';
@@ -1481,6 +1488,7 @@ function checkMake(cmd, args, state) {
         const a = args[i];
         if (a.startsWith('--')) {
             const eq = a.indexOf('=');
+            if (MAKE_TEMP_STDIN.test(a)) return refuse(a, 'reads a makefile that is not in the checkout');
             if (MAKE_LONG_VALUE.test(a)) {
                 i++;
                 continue;
