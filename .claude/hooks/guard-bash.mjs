@@ -1376,7 +1376,8 @@ const MAKE_STDIN_FILE = /^(?:-|\/dev\/stdin|\/dev\/fd\/.*|\/proc\/[^/]+\/fd\/.*)
 // Letters of a short-option cluster after which the rest of the word (or the next word) is an option's value.
 const MAKE_ARGUMENT_SHORT = new Set(['C', 'E', 'I', 'W', 'f', 'j', 'l', 'O', 'o']);
 const MAKE_SHELL_VARIABLE = new Set(['SHELL', '.SHELLFLAGS', 'MAKESHELL']);
-const MAKE_RUNNING_FUNCTION = /\$[({]\s*(?:shell|eval|file|guile)\b/;
+// `$(call shell,...)` invokes the builtin of that name just as `$(shell ...)` does.
+const MAKE_RUNNING_FUNCTION = /\$[({]\s*(?:call\s+)?(?:shell|eval|file|guile)\b/;
 const MAKE_FLAGS_VARIABLE = new Set(['MAKEFLAGS', 'GNUMAKEFLAGS']);
 // MAKEFILES lists makefiles make reads before the others, each as if named by -f.
 const MAKE_READING_VARIABLE = new Set([...MAKE_FLAGS_VARIABLE, 'MAKEFILES']);
@@ -1474,6 +1475,8 @@ function checkMake(cmd, args, env, depth = 0) {
         }
         const definition = makeDefinition(a);
         if (definition === null) continue;
+        // make expands the name of a command-line definition too, so a function in it runs or writes.
+        if (definition[1].includes('$')) return refuse(`'${definition[1]}=...' (a variable reference in the name)`);
         const name = definition[1].replace(/^\s*(?:(?:override|export)\s+)*/, '').trim();
         if (definition[2] === '!') return refuse(`'${name}!=...'`);
         if (MAKE_SHELL_VARIABLE.has(name)) return refuse(`${name}=...`);

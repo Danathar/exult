@@ -384,7 +384,6 @@ const allowed = [
     'make -- V=1',
     'MAKEFLAGS=-j8 make',
     'make MAKEFLAGS=-s',
-    'make -e check',
     'CXX=g++ make -e all',
     'CXX=g++ make -ek check CXXFLAGS=-O2',
     'make -C e check',
@@ -1448,6 +1447,18 @@ const blocked = [
     "MAKEFLAGS='sE x:;@id' make x",
     "export MAKEFLAGS='-E x:;@id'; make x",
     'GNUMAKEFLAGS=-f- make x',
+    // make's call invokes a builtin given its name
+    "make 'X:=$(call shell,git push --force)'",
+    "make 'X=$(call eval,x: ; @id)' x",
+    "make 'X=$(call file,>.claude/hooks/guard-bash.mjs,)'",
+    "make 'X=${call  guile,(system \"id\")}'",
+    "CXX='$(call shell,id)' make -e all",
+    "export CXX='$(call shell,id)'; make -e all",
+    // make expands the name of a command-line definition
+    "make '$(file >.claude/hooks/guard-bash.mjs,)X=1'",
+    "make '$(eval x: ; @git push --force)X=1' x",
+    "make '$(shell id)A=1'",
+    "make '$(shell a=b)'",
     // a command string a make definition carries is checked as though it stood alone
     'make \'CXX=sh -c "git push --force" #\' all',
     "make CC='git push --force;' all",
