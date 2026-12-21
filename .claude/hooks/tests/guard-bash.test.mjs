@@ -929,6 +929,8 @@ const blocked = [
     'make --what-if -C -C /dev -f stdin x',
     'make --old-file -C -C /proc/self/fd -f 0 x',
     'make --include-dir -f -f /dev/stdin x',
+    'make --directory -f -f /dev/stdin x',
+    'make --dir -f -f /dev/stdin x',
     'make --assume-new -E -E "x: ; id" x',
     'make --new-file -f -f - x',
     'make --jobserver-auth -f -f /dev/stdin x',

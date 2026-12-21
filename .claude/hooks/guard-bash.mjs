@@ -1493,6 +1493,11 @@ function checkMake(cmd, args, state) {
                 i++;
                 continue;
             }
+            // `--directory DIR` reads DIR from the next word even when it starts with `-`.
+            if (MAKE_DIRECTORY.test(a) && eq === -1) {
+                i++;
+                continue;
+            }
             if (MAKE_EVAL.test(a)) return refuse(a, 'adds a rule whose recipe is any command');
             if (MAKE_ENVIRONMENT.test(a)) return refuse(a, 'lets any exported variable, a carried command included, override the makefiles');
             if (MAKE_FILE.test(a)) {
