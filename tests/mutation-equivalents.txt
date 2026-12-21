@@ -234,3 +234,10 @@ after: // Set by write_map() while it saves; write_gwin() then leaves the weathe
 original: bool saving_map = false;
 mutant: bool saving_map = true;
 reason: untestable here: the real gamewin.h needs SDL, and test_scene_layer.cc claims its include guard, so the unit build never compiles this line
+
+file: .claude/hooks/guard-bash.mjs
+line: 2639
+after: const makeText = MAKE_ENV_TEXT.exec(command)?.[0] ?? MAKE_FUNCTION_TEXT.exec(command)?.[0];
+original: if (makeText !== undefined) state.makeText ??= makeText;
+mutant: if (true) state.makeText ??= makeText;
+reason: equivalent: with nothing matched makeText is undefined, so the assignment only gives state.makeText the value undefined it already reads as, and checkMake tests it against undefined

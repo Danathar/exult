@@ -80,6 +80,15 @@ const allowed = [
     "make CXXFLAGS='$(CFLAGS) -O2' all",
     "make 'X:=1' all",
     'echo "$MAKEFLAGS"; make -j8',
+    // make's option cluster and long options are read as getopt does, so a word
+    // that only looks like an option never changes the directory or the file
+    "make -I /dev -f Makefile check",
+    "make -I -C /dev -f stdin x",
+    "make xC/dev -f Makefile check",
+    "make -jC/dev -f Makefile check",
+    "make -Oe check",
+    "make --silent /dev/null",
+    "make SHELLx check",
     "echo 'MAKEFLAGS=-E x' > /dev/null",
     "echo '$(shell id)'",
     'time make -j8',
@@ -980,6 +989,19 @@ const blocked = [
     'make --environment-overrides all',
     "CXX='sh -c \"git push --force\" #' make -e all",
     "export CXX=g++; CXX[0]='$(shell id)'; make -e all",
+    // each make control variable on its own, spelled so the line text names none of them
+    "make M''AKE=sh all",
+    "make MAKEF''LAGS=-E all",
+    "make GNUM''AKEFLAGS=-f- x",
+    "make M''FLAGS=-E all",
+    "make MAKEF''ILES=/dev/stdin x",
+    "make MAKES''HELL=/tmp/x all",
+    "make .SH''ELLFLAGS='-c id #' all",
+    // a value word is skipped as make skips it, so the -C after it still counts
+    "make -Ifoo -C /dev -f stdin x",
+    "make --assume-old -f -f /dev/stdin x",
+    "make --assume-new -f -f /dev/stdin x",
+    "make -C /dev --silent /tmp -f stdin x",
     'cmake --install build',
     'cmake --build build --target install',
     'ninja install',
@@ -1838,4 +1860,15 @@ test('a command still being read past the budget is refused, not left to the hoo
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { input, encoding: 'utf8' });
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /could not finish checking the command within/);
+});
+
+test('a make line naming a control variable is refused with the text that matched', () => {
+    for (const [command, text] of [
+        ["MAKEFLAGS='--eval=x: ; @id' make x", 'MAKEFLAGS'],
+        ["make 'X:=$(shell id)'", '$(shell'],
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, command);
+        assert.match(r.stderr, new RegExp(`\\(with \`${text.replace(/[$(]/g, '\\$&')}\` on the line\\)`), command);
+    }
 });
