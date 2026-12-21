@@ -1421,7 +1421,7 @@ const MAKE_FUNCTION_TEXT = /\$[({]\s*(?:(?:shell|eval|file|guile|call)(?=[\s,)}]
  * The directory make works in once it has applied every -C/--directory (each
  * relative to the one before, the first to `cwd`). make does this before it
  * reads a makefile, so a relative -f is opened inside it, wherever -f and -C
- * sit on the line. A `$` or backtick in a value leaves the directory unknown.
+ * sit on the line. A `$`, backtick or leading `~` in a value leaves the directory unknown, taken as `/`.
  */
 function makeDirectory(args, cwd) {
     let dir = cwd ?? process.cwd();
@@ -1447,15 +1447,16 @@ function makeDirectory(args, cwd) {
                 }
             }
         }
-        if (value === undefined || /[$`]/.test(value)) continue;
-        dir = resolve(dir, value);
+        if (value === undefined) continue;
+        // The shell builds this value, so it may be any directory: assume the root, where `dev/stdin` is /dev/stdin.
+        dir = value.startsWith('~') || /[$`]/.test(value) ? '/' : resolve(dir, value);
     }
     return dir;
 }
 
 /** Whether a makefile make is told to read is stdin, a descriptor, or a path the shell builds first. */
 function makefileFromInput(file, cwd) {
-    if (file === '-' || /[$`]/.test(file)) return true;
+    if (file === '-' || file.startsWith('~') || /[$`]/.test(file)) return true;
     const path = resolve(cwd ?? process.cwd(), file);
     return path.startsWith('/dev/') || path.startsWith('/proc/');
 }
