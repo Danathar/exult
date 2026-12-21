@@ -1377,6 +1377,7 @@ function checkInstall(cmd, args) {
 const MAKE_EVAL = new RegExp(`^${longOptionPrefixes('eval', 1)}`);
 const MAKE_ENVIRONMENT = new RegExp(`^${longOptionPrefixes('environment-overrides', 1)}`);
 const MAKE_FILE = new RegExp(`^(?:${longOptionPrefixes('file', 1)}|${longOptionPrefixes('makefile', 2)})`);
+const MAKE_DIRECTORY = new RegExp(`^${longOptionPrefixes('directory', 1)}`);
 // make's short options that take a value: the rest of the word or the next word.
 const MAKE_VALUE_LETTERS = 'CEfIoW';
 // Those whose value is optional and only ever attached (`-j8`, `-Otarget`).
@@ -1397,6 +1398,38 @@ const MAKE_ENV_TEXT = /(?<![\w$.{(])(?:MAKE|MAKEFLAGS|GNUMAKEFLAGS|MFLAGS|MAKEFI
 // runs them wherever it comes from: a definition, the environment, a makefile
 // read from stdin. Matched on the text of the whole line, as MAKE_ENV_TEXT is.
 const MAKE_FUNCTION_TEXT = /\$[({]\s*(?:(?:shell|eval|file|guile|call)(?=[\s,)}])|\$)/;
+
+/**
+ * The directory make works in once it has applied every -C/--directory (each
+ * relative to the one before, the first to `cwd`). make does this before it
+ * reads a makefile, so a relative -f is opened inside it, wherever -f and -C
+ * sit on the line. A `$` or backtick in a value leaves the directory unknown.
+ */
+function makeDirectory(args, cwd) {
+    let dir = cwd ?? process.cwd();
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        let value;
+        if (a.startsWith('--')) {
+            if (!MAKE_DIRECTORY.test(a)) continue;
+            const eq = a.indexOf('=');
+            value = eq === -1 ? args[++i] : a.slice(eq + 1);
+        } else if (/^-[^-]/.test(a)) {
+            for (let k = 1; k < a.length; k++) {
+                const letter = a[k];
+                if (MAKE_OPTIONAL_LETTERS.includes(letter)) break;
+                if (MAKE_VALUE_LETTERS.includes(letter)) {
+                    if (letter === 'C') value = a.slice(k + 1) || args[++i];
+                    else if (a.length === k + 1) i++;
+                    break;
+                }
+            }
+        }
+        if (value === undefined || /[$`]/.test(value)) continue;
+        dir = resolve(dir, value);
+    }
+    return dir;
+}
 
 /** Whether a makefile make is told to read is stdin, a descriptor, or a path the shell builds first. */
 function makefileFromInput(file, cwd) {
@@ -1428,6 +1461,7 @@ function checkMake(cmd, args, state) {
             'sets a variable make reads its options, makefiles or recipe shell from, or calls a make function that runs a command or writes a file'
         );
     }
+    const workDir = makeDirectory(args, state.cwd);
     for (let i = 0; i < args.length; i++) {
         const a = args[i];
         if (a.startsWith('--')) {
@@ -1436,7 +1470,7 @@ function checkMake(cmd, args, state) {
             if (MAKE_ENVIRONMENT.test(a)) return refuse(a, 'lets any exported variable, a carried command included, override the makefiles');
             if (MAKE_FILE.test(a)) {
                 const file = eq === -1 ? args[++i] : a.slice(eq + 1);
-                if (file !== undefined && makefileFromInput(file, state.cwd)) return refuse(`${a} ${eq === -1 ? file : ''}`.trim(), 'reads a makefile that is not in the checkout');
+                if (file !== undefined && makefileFromInput(file, workDir)) return refuse(`${a} ${eq === -1 ? file : ''}`.trim(), 'reads a makefile that is not in the checkout');
             }
         } else if (/^-[^-]/.test(a)) {
             for (let k = 1; k < a.length; k++) {
@@ -1446,7 +1480,7 @@ function checkMake(cmd, args, state) {
                 if (MAKE_OPTIONAL_LETTERS.includes(letter)) break;
                 if (MAKE_VALUE_LETTERS.includes(letter)) {
                     const value = a.slice(k + 1) || args[++i];
-                    if (letter === 'f' && value !== undefined && makefileFromInput(value, state.cwd)) {
+                    if (letter === 'f' && value !== undefined && makefileFromInput(value, workDir)) {
                         return refuse(`-f ${value}`, 'reads a makefile that is not in the checkout');
                     }
                     break;
