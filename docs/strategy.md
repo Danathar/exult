@@ -50,16 +50,29 @@ None is a velocity target.
 
 ## Autonomy roadmap
 
-Honest and incremental; each step needs the previous one to hold.
+Honest and incremental; each step needs the previous one to hold. Each step
+keeps what was planned and adds what happened, with the date.
 
-1. **Now (bootstrap, 2026-10):** agents open PRs for ACMM issues; the owner
-   reads and merges them (or Hive's serialized lane merges after checks).
-2. **Next:** with the required-check ruleset in place (issue #39,
-   [branch-protection.md](branch-protection.md)), agents get small,
-   well-specified issues in Tier 1 and Tier 2 paths.
-3. **Later, only if the numbers justify it:** wider agent autonomy for Tier 2,
-   judged by the PR metrics and review outcomes. Tier 3 stays human-reviewed.
-   There is no date for this; the metrics are too thin to decide anything yet.
+1. **Bootstrap, 2026-10 (done).** Planned: agents open PRs for ACMM issues; the
+   owner reads and merges them (or Hive's serialized lane merges after checks).
+   Happened: the `protect master` ruleset was applied on 2026-10-18
+   ([branch-protection.md](branch-protection.md); issue #39 closed the same
+   day) and agents have been opening PRs since. See the 2026-12-21 reading
+   below for the counts.
+2. **Small, well-specified issues in Tier 1 and Tier 2 (holds).** Planned: with
+   the required-check ruleset in place, agents get small, well-specified
+   issues in Tier 1 and Tier 2 paths. Happened: the ruleset is still active
+   and the `signature` check was added to it on 2026-11-24.
+3. **Wider autonomy (decided 2026-11-23, written into the rules 2026-12-12).**
+   Planned: wider agent autonomy for Tier 2, "only if the numbers justify it",
+   with Tier 3 staying human-reviewed and no date. Happened: the owner decided
+   on 2026-11-23 that Tier 1 and Tier 2 changes merge on green CI, and Tier 3
+   changes on green CI plus the hive's reviewer. [risk-tiers.md](risk-tiers.md)
+   records it (#577, merged 2026-12-12). Only the paths under "Owner review"
+   there still go to the owner.
+
+No rule, tier or check changed by this edit; the roadmap now says what the rule
+pages already say.
 
 ## Status on 2026-10-18
 
@@ -70,3 +83,27 @@ Honest and incremental; each step needs the previous one to hold.
 | ACMM | open gap issues #1 to #47 (the issue list says what remains) | `gh issue list --repo Danathar/exult --state open` |
 
 This is a dated reading, left as read. The next reading is a new section.
+
+## Status on 2026-12-21
+
+Read on 2026-12-21 at `origin/master` = `ed079c496`. Left as it was read; the next reading is a new dated section, not
+an edit. Pull request counts are all-time, and "closed" includes merged. The previous reading is "Status on 2026-10-18" above.
+
+| measure | reading | how it was read |
+|---|---|---|
+| Pull requests | 225 closed, 219 merged, 6 closed unmerged, 0 open (the 2026-10-18 reading had none). 210 of the merged ones merged on or after 2026-10-19 | `gh api -X GET search/issues -f q="repo:Danathar/exult is:pr is:merged"`, with `is:closed`, `is:open`, `is:closed is:unmerged` and `is:merged merged:>=2026-10-19` |
+| Tests | 29 unit test files under `tests/unit/` (`test_*.cc`), plus the `tests/e2e/` suite; the 2026-10-18 reading had no fork-owned suite | `ls tests/unit/test_*.cc \| wc -l` |
+| ACMM | 0 open and 47 closed issues labelled `acmm` | `gh api -X GET search/issues -f q="repo:Danathar/exult is:issue label:acmm is:open"` and `is:closed` |
+| Ruleset | `protect master` (id `25350776`) is `active`; created 2026-10-18, last updated 2026-11-24 | `gh api repos/Danathar/exult/rulesets` |
+| CI on `master` | the last 10 push runs of `ci.yml` succeeded (2026-12-12 to 2026-12-16) | `gh run list --repo Danathar/exult --workflow ci.yml --branch master --limit 10` |
+| Upstream platform builds | 7 of the 8 `ci-*` workflows are `disabled_manually` (`ci-linux`, `ci-windows`, `ci-macos`, `ci-android`, `ci-ios`, `ci-freebsd`, `ci-omnios`); the last run of each was on 2026-10-19. `ci-msvc.yml` is `active` | `gh api repos/Danathar/exult/actions/workflows`, then `gh run list --repo Danathar/exult --workflow <file> --limit 1` |
+
+What the reading says: the fork now has a test suite, a ruleset that has held since
+2026-10-18, and 219 merged pull requests, but this reading has no revert count or
+review-time figure (the metrics page was last run on 2026-10-18), so it does
+not judge review quality. Risk 2 (cross-platform
+breakage) is the one the reading shows least covered: seven of the eight
+upstream platform builds have not run since 2026-10-19, while
+[quality.md](quality.md) still lists the matrix as running and says to treat a
+red one as a blocker. Whether to turn them back on is the owner's decision, in
+issue #599; this page records the state and does not change it.
