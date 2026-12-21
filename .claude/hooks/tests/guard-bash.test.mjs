@@ -1472,6 +1472,9 @@ const blocked = [
     "CXX='$(shell id)' make --en all",
     "export CXX='$(shell id)'; make -e all",
     "export CXX='sh -c \"git push --force\" #'; make -e all",
+    "CXX='$(shell id)'; export CXX; make -e all",
+    "export CXX; CXX='$(shell id)'; make -e all",
+    "export CXX=g++; CXX='$(shell id)'; export CXX; make -e all",
     "CXX='$(shell id)' MAKEFLAGS=e make all",
     "MAKESHELL=/bin/x make -e all",
 ];

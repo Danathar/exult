@@ -1499,7 +1499,10 @@ function checkMake(cmd, args, env, depth = 0) {
         // Under -e an environment variable overrides the makefile's, so it is what a definition on the command line is.
         if (makeOverridesEnvironment(args, env)) {
             for (const [name, value] of Object.entries(env)) {
-                if (typeof value !== 'string' || MAKE_READING_VARIABLE.has(name)) continue;
+                if (MAKE_READING_VARIABLE.has(name)) continue;
+                // Exported without a value in view (`CXX=...; export CXX`): it may hold a $(shell ...).
+                if (value === null) return refuse(`-e (${name} exported without a value this hook can read)`);
+                if (typeof value !== 'string') continue;
                 if (name === '.SHELLFLAGS' || name === 'MAKESHELL') return refuse(`-e (${name} in the environment)`);
                 if (MAKE_RUNNING_FUNCTION.test(value)) return refuse(`-e ('${name}=$(...)' in the environment)`);
             }
@@ -2436,8 +2439,9 @@ function checkSegment(words, state) {
             if (name === 'SHELLCHECK_OPTS') (state.exportedEnv ??= {})[name] = a;
             // An exported MAKEFLAGS or MAKEFILES reaches every later make; see checkMake().
             if (MAKE_READING_VARIABLE.has(name)) (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
-            // Any exported value is an environment variable of a later `make -e`.
-            if (eq !== -1) (state.exportedValues ??= {})[name] = a.slice(eq + 1);
+            // Any exported value is an environment variable of a later `make -e`. A bare `export NAME`
+            // exports whatever NAME holds, set before or after: value unknown (null).
+            if (/^[A-Za-z_]\w*$/.test(name)) (state.exportedValues ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
         }
         return null;
     }
