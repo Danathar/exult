@@ -1378,6 +1378,17 @@ const MAKE_EVAL = new RegExp(`^${longOptionPrefixes('eval', 1)}`);
 const MAKE_ENVIRONMENT = new RegExp(`^${longOptionPrefixes('environment-overrides', 1)}`);
 const MAKE_FILE = new RegExp(`^(?:${longOptionPrefixes('file', 1)}|${longOptionPrefixes('makefile', 2)})`);
 const MAKE_DIRECTORY = new RegExp(`^${longOptionPrefixes('directory', 1)}`);
+// make's long options that take a value and, written without `=`, read it from
+// the next word even when that word starts with `-` (getopt hands it over), so
+// the checker must skip the word as make does or it reads the line out of step.
+const MAKE_LONG_VALUE_RE = new RegExp(
+    '^(?:' +
+        ['what-if', 'old-file', 'assume-old', 'new-file', 'assume-new', 'include-dir']
+            .map((name) => longOptionPrefixes(name, 1))
+            .join('|') +
+        ')'
+);
+const MAKE_LONG_VALUE = { test: (a) => !a.includes('=') && MAKE_LONG_VALUE_RE.test(a) };
 // make's short options that take a value: the rest of the word or the next word.
 const MAKE_VALUE_LETTERS = 'CEfIoW';
 // Those whose value is optional and only ever attached (`-j8`, `-Otarget`).
@@ -1411,6 +1422,10 @@ function makeDirectory(args, cwd) {
         const a = args[i];
         let value;
         if (a.startsWith('--')) {
+            if (MAKE_LONG_VALUE.test(a)) {
+                i++;
+                continue;
+            }
             if (!MAKE_DIRECTORY.test(a)) continue;
             const eq = a.indexOf('=');
             value = eq === -1 ? args[++i] : a.slice(eq + 1);
@@ -1466,6 +1481,10 @@ function checkMake(cmd, args, state) {
         const a = args[i];
         if (a.startsWith('--')) {
             const eq = a.indexOf('=');
+            if (MAKE_LONG_VALUE.test(a)) {
+                i++;
+                continue;
+            }
             if (MAKE_EVAL.test(a)) return refuse(a, 'adds a rule whose recipe is any command');
             if (MAKE_ENVIRONMENT.test(a)) return refuse(a, 'lets any exported variable, a carried command included, override the makefiles');
             if (MAKE_FILE.test(a)) {
