@@ -130,7 +130,10 @@
 //     caller chooses: `--eval`/`-E`, a makefile from stdin (`-f -`,
 //     `/dev/stdin`, `/dev/fd/N`), SHELL/.SHELLFLAGS/MAKESHELL definitions, a
 //     `!=` definition, `$(shell|eval|file|guile ...)` in a definition, and the
-//     same in MAKEFLAGS/GNUMAKEFLAGS; a command string a make word carries
+//     same in MAKEFLAGS/GNUMAKEFLAGS; MAKEFILES naming a stdin makefile, and
+//     an unknown (bare-exported) MAKEFLAGS/GNUMAKEFLAGS/MAKEFILES; with `-e`,
+//     the same checks on environment variables, which then override the
+//     makefile's; a command string a make word carries
 //     (`CXX='sh -c "..."'`) is checked as though it stood alone.
 //   - package managers that change the system: apt, dnf, yum, zypper, pacman,
 //     rpm-ostree, apk, brew, snap, flatpak, dpkg, rpm and similar, with an
@@ -209,7 +212,7 @@
 // names behind another program, what a `$(...)` holds), that reading is kept
 // here as policy on top of it.
 
-import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, posix, resolve } from 'node:path';
 import { readFileSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -1370,9 +1373,23 @@ function checkInstall(cmd, args) {
 // when make expands it. The tree's makefiles need none of them on the command line.
 const MAKE_VALUE_SHORT = new Set(['C', 'E', 'I', 'W', 'f', 'o']);
 const MAKE_STDIN_FILE = /^(?:-|\/dev\/stdin|\/dev\/fd\/.*|\/proc\/[^/]+\/fd\/.*)$/;
+// Letters of a short-option cluster after which the rest of the word (or the next word) is an option's value.
+const MAKE_ARGUMENT_SHORT = new Set(['C', 'E', 'I', 'W', 'f', 'j', 'l', 'O', 'o']);
 const MAKE_SHELL_VARIABLE = new Set(['SHELL', '.SHELLFLAGS', 'MAKESHELL']);
 const MAKE_RUNNING_FUNCTION = /\$[({]\s*(?:shell|eval|file|guile)\b/;
 const MAKE_FLAGS_VARIABLE = new Set(['MAKEFLAGS', 'GNUMAKEFLAGS']);
+// MAKEFILES lists makefiles make reads before the others, each as if named by -f.
+const MAKE_READING_VARIABLE = new Set([...MAKE_FLAGS_VARIABLE, 'MAKEFILES']);
+
+/** Whether a makefile path is stdin as the kernel resolves it (`//dev/stdin`, `/dev/./stdin`, `/proc/self/../self/fd/0`). */
+function makeStdinFile(value) {
+    return MAKE_STDIN_FILE.test(value) || MAKE_STDIN_FILE.test(posix.normalize(value));
+}
+
+/** Whether a MAKEFILES value names a makefile read from stdin. */
+function makeFilesFromStdin(value) {
+    return value.split(/\s+/).some((file) => file !== '' && makeStdinFile(file));
+}
 
 /** Whether `--opt` names make's long option `full`, as getopt reads an abbreviation of at least `min` letters. */
 function makeLongOption(opt, full, min) {
@@ -1384,6 +1401,36 @@ function makeFlagsWords(value) {
     const words = value.trim().split(/\s+/).filter(Boolean);
     if (words[0] && !words[0].startsWith('-') && !words[0].includes('=')) words[0] = `-${words[0]}`;
     return words;
+}
+
+/**
+ * Whether make runs with `-e` (`--environment-overrides`, also in MAKEFLAGS/GNUMAKEFLAGS), so the
+ * environment's variables override the makefile's.
+ */
+function makeOverridesEnvironment(args, env) {
+    const scan = (words) => {
+        let options = true;
+        for (let i = 0; i < words.length; i++) {
+            const a = words[i];
+            if (options && a === '--') options = false;
+            else if (options && a.startsWith('--')) {
+                if (makeLongOption(a.slice(2, a.indexOf('=') === -1 ? undefined : a.indexOf('=')), 'environment-overrides', 2)) return true;
+            } else if (options && /^-[^-]/.test(a)) {
+                for (let k = 1; k < a.length; k++) {
+                    if (a[k] === 'e') return true;
+                    if (MAKE_ARGUMENT_SHORT.has(a[k])) {
+                        if (k + 1 === a.length && 'CEIWfo'.includes(a[k])) i++;
+                        break;
+                    }
+                }
+            }
+        }
+        return false;
+    };
+    if (scan(args)) return true;
+    const flags = args.map(makeDefinition).filter((d) => d !== null && MAKE_FLAGS_VARIABLE.has(d[1].trim())).map((d) => d[3]);
+    for (const name of MAKE_FLAGS_VARIABLE) if (typeof env[name] === 'string') flags.push(env[name]);
+    return flags.some((value) => scan(makeFlagsWords(value)));
 }
 
 /** A make command-line definition `NAME=value` (`:=`, `::=`, `+=`, `?=`, `!=`) as [, name, operator, value], or null. */
@@ -1409,9 +1456,9 @@ function checkMake(cmd, args, env, depth = 0) {
             const eq = a.indexOf('=');
             const opt = a.slice(2, eq === -1 ? undefined : eq);
             if (makeLongOption(opt, 'eval', 2)) return refuse('--eval');
-            if (makeLongOption(opt, 'file', 2) || makeLongOption(opt, 'makefile', 3)) {
+            if (makeLongOption(opt, 'file', 1) || makeLongOption(opt, 'makefile', 3)) {
                 const value = eq === -1 ? args[++i] : a.slice(eq + 1);
-                if (value !== undefined && MAKE_STDIN_FILE.test(value)) return refuse(`--${opt} ${value}`);
+                if (value !== undefined && makeStdinFile(value)) return refuse(`--${opt} ${value}`);
             }
             continue;
         }
@@ -1420,7 +1467,7 @@ function checkMake(cmd, args, env, depth = 0) {
                 if (a[k] === 'E') return refuse('-E');
                 if (!MAKE_VALUE_SHORT.has(a[k])) continue;
                 const value = k + 1 < a.length ? a.slice(k + 1) : args[++i];
-                if (a[k] === 'f' && value !== undefined && MAKE_STDIN_FILE.test(value)) return refuse(`-f ${value}`);
+                if (a[k] === 'f' && value !== undefined && makeStdinFile(value)) return refuse(`-f ${value}`);
                 break;
             }
             continue;
@@ -1431,16 +1478,31 @@ function checkMake(cmd, args, env, depth = 0) {
         if (definition[2] === '!') return refuse(`'${name}!=...'`);
         if (MAKE_SHELL_VARIABLE.has(name)) return refuse(`${name}=...`);
         if (MAKE_RUNNING_FUNCTION.test(definition[3])) return refuse(`'${name}=$(...)'`);
+        if (name === 'MAKEFILES' && makeFilesFromStdin(definition[3])) return refuse(`MAKEFILES=${definition[3]}`);
         if (MAKE_FLAGS_VARIABLE.has(name) && depth === 0) {
             const r = checkMake(cmd, makeFlagsWords(definition[3]), {}, 1);
             if (r) return r;
         }
     }
     if (depth === 0) {
-        for (const name of MAKE_FLAGS_VARIABLE) {
+        for (const name of MAKE_READING_VARIABLE) {
+            // Exported without a value in view (`export MAKEFLAGS`): what it holds is unknown.
+            if (env[name] === null) return refuse(`(${name} exported without a value this hook can read)`);
             if (typeof env[name] !== 'string') continue;
+            if (name === 'MAKEFILES') {
+                if (makeFilesFromStdin(env[name])) return refuse(`(MAKEFILES=${env[name]} in the environment)`);
+                continue;
+            }
             const r = checkMake(cmd, makeFlagsWords(env[name]), {}, 1);
             if (r) return r;
+        }
+        // Under -e an environment variable overrides the makefile's, so it is what a definition on the command line is.
+        if (makeOverridesEnvironment(args, env)) {
+            for (const [name, value] of Object.entries(env)) {
+                if (typeof value !== 'string' || MAKE_READING_VARIABLE.has(name)) continue;
+                if (name === '.SHELLFLAGS' || name === 'MAKESHELL') return refuse(`-e (${name} in the environment)`);
+                if (MAKE_RUNNING_FUNCTION.test(value)) return refuse(`-e ('${name}=$(...)' in the environment)`);
+            }
         }
     }
     return null;
@@ -2372,8 +2434,10 @@ function checkSegment(words, state) {
             }
             // An exported SHELLCHECK_OPTS reaches every later shellcheck; see checkerRefusal().
             if (name === 'SHELLCHECK_OPTS') (state.exportedEnv ??= {})[name] = a;
-            // An exported MAKEFLAGS reaches every later make; see checkMake().
-            if (MAKE_FLAGS_VARIABLE.has(name)) (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
+            // An exported MAKEFLAGS or MAKEFILES reaches every later make; see checkMake().
+            if (MAKE_READING_VARIABLE.has(name)) (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
+            // Any exported value is an environment variable of a later `make -e`.
+            if (eq !== -1) (state.exportedValues ??= {})[name] = a.slice(eq + 1);
         }
         return null;
     }
@@ -2413,7 +2477,14 @@ function checkSegment(words, state) {
         // (`CXX='sh -c "..."'`, `CC='git push --force;'`) is checked as though
         // it stood alone; a definition's value is what a recipe runs.
         const values = args.filter((a) => !a.startsWith('-')).map(makeDefinition).filter(Boolean).map((d) => d[3]);
-        return checkMake(cmd, args, env) ?? checkInstall(cmd, args) ?? checkUnlistedProgram([...w, ...values], inlineEnv, nested);
+        // Under -e the environment's values are what definitions on the command line are.
+        const makeEnv = { ...(state.exportedValues ?? {}), ...env };
+        if (makeOverridesEnvironment(args, makeEnv)) {
+            for (const [name, value] of Object.entries(makeEnv)) {
+                if (typeof value === 'string' && !MAKE_READING_VARIABLE.has(name)) values.push(value);
+            }
+        }
+        return checkMake(cmd, args, makeEnv) ?? checkInstall(cmd, args) ?? checkUnlistedProgram([...w, ...values], inlineEnv, nested);
     }
     if (['ninja', 'meson', 'cmake', 'checkinstall'].includes(cmd)) return checkInstall(cmd, args);
     if (PKG_MANAGERS.has(cmd) || ['npm', 'pnpm', 'yarn', 'cargo', 'pip', 'pip3'].includes(cmd)) return checkPackages(cmd, args);

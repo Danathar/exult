@@ -384,6 +384,13 @@ const allowed = [
     'make -- V=1',
     'MAKEFLAGS=-j8 make',
     'make MAKEFLAGS=-s',
+    'make -e check',
+    'CXX=g++ make -e all',
+    'CXX=g++ make -ek check CXXFLAGS=-O2',
+    'make -C e check',
+    'export CXX=g++; make -e all',
+    'export MAKEFLAGS=-j8; make check',
+    'MAKEFILES=local.mk make check',
 ];
 
 const blocked = [
@@ -1436,6 +1443,37 @@ const blocked = [
     // a command string a make definition carries is checked as though it stood alone
     'make \'CXX=sh -c "git push --force" #\' all',
     "make CC='git push --force;' all",
+    // MAKEFLAGS exported without a value in view, or set in two steps
+    "MAKEFLAGS='-E x:;@id'; export MAKEFLAGS; make x",
+    "export MAKEFLAGS; MAKEFLAGS='-E x:;@id'; make x",
+    'export GNUMAKEFLAGS; make x',
+    // --f is getopt's abbreviation of --file
+    "make --f=- x <<< 'x: ; @id'",
+    'make --f /dev/stdin x',
+    // paths the kernel resolves to stdin
+    'make -f //dev/stdin x',
+    'make -f /dev/./stdin x',
+    'make -f /dev//stdin x',
+    'make -f /proc/self/../self/fd/0 x',
+    'make --file=/dev/./fd/0 x',
+    // MAKEFILES names makefiles make reads first
+    "MAKEFILES=/dev/stdin make x <<< 'x: ; @id'",
+    'make MAKEFILES=/dev/stdin x',
+    "make 'MAKEFILES=local.mk /dev/stdin' x",
+    'make MAKEFILES=//dev/stdin x',
+    'export MAKEFILES=/dev/stdin; make x',
+    'export MAKEFILES; make x',
+    "make 'MAKEFLAGS=MAKEFILES=/dev/stdin' x",
+    // with -e the environment's variables override the makefile's: the same checks as for a definition
+    "CXX='sh -c \"git push --force\" #' make -e all",
+    "CXX='$(shell git push --force)' make -e all",
+    "CC='git push --force;' make -ek all",
+    "CXX='$(shell id)' make --environment-overrides all",
+    "CXX='$(shell id)' make --en all",
+    "export CXX='$(shell id)'; make -e all",
+    "export CXX='sh -c \"git push --force\" #'; make -e all",
+    "CXX='$(shell id)' MAKEFLAGS=e make all",
+    "MAKESHELL=/bin/x make -e all",
 ];
 
 for (const command of allowed) {
