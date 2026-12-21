@@ -126,6 +126,20 @@
 //     --install`, cmake install targets and `cmake -P cmake_install.cmake`,
 //     `ninja install`, `meson install`), whatever DESTDIR says:
 //     Exult's install hooks (update-mime-database, ...) also act on the host.
+//   - make (pre-approved) told to run a command its command line chooses
+//     (#604): --eval/-E in any spelling (`--ev`, `-sE`, `-E'...'`); -f/--file/
+//     --makefile naming stdin, a descriptor or a path the shell builds (`-`,
+//     /dev/stdin, /dev/fd/N, /proc/self/fd/N, `$F`); -e/--environment-overrides;
+//     a command-line definition of SHELL, .SHELLFLAGS, MAKESHELL, MAKE,
+//     MAKEFLAGS, GNUMAKEFLAGS, MFLAGS or MAKEFILES, and a `!=` definition. Any
+//     line that runs make and names one of those variables outside a
+//     reference (`MAKEFLAGS=`, `export`, `declare -n`, `env NAME=`; SHELL
+//     excepted), or holds $(shell ...), $(file ...), $(eval ...), $(guile ...),
+//     $(call ...) or a computed function name (`$($F id)`), is refused: read
+//     from the line's text, as CDPATH is, so no form of assignment has to be
+//     followed. make is then checked as any other program: a command string a
+//     word carries (`make 'CXX=sh -c "..." #'`) is checked as though it stood
+//     alone, as for ./configure.
 //   - package managers that change the system: apt, dnf, yum, zypper, pacman,
 //     rpm-ostree, apk, brew, snap, flatpak, dpkg, rpm and similar, with an
 //     install/remove/upgrade style subcommand or option (abbreviations such as
@@ -1356,6 +1370,98 @@ function checkInstall(cmd, args) {
     );
 }
 
+// GNU make's own ways of running a command chosen on its command line (#604).
+// make is pre-approved, so each of these would run the command with no prompt.
+// A long option is taken in every prefix getopt accepts and some it calls
+// ambiguous (`--e`, `--ma`), which refuses more, never less.
+const MAKE_EVAL = new RegExp(`^${longOptionPrefixes('eval', 1)}`);
+const MAKE_ENVIRONMENT = new RegExp(`^${longOptionPrefixes('environment-overrides', 1)}`);
+const MAKE_FILE = new RegExp(`^(?:${longOptionPrefixes('file', 1)}|${longOptionPrefixes('makefile', 2)})`);
+// make's short options that take a value: the rest of the word or the next word.
+const MAKE_VALUE_LETTERS = 'CEfIoW';
+// Those whose value is optional and only ever attached (`-j8`, `-Otarget`).
+const MAKE_OPTIONAL_LETTERS = 'jlO';
+// Variables that choose the shell make runs recipes with, the make a recipe
+// runs, or the options and makefiles make reads besides its command line.
+const MAKE_CONTROL = new Set(['SHELL', '.SHELLFLAGS', 'MAKESHELL', 'MAKE', 'MAKEFLAGS', 'GNUMAKEFLAGS', 'MFLAGS', 'MAKEFILES']);
+// The same names as a line can set them for make's environment, in any form
+// (`NAME=`, `export NAME=`, `declare -n r=NAME`, `set -a` and a later
+// assignment, `env NAME=...`). Matched on the text of the whole line, as
+// CDPATH is, so no form of assignment has to be followed. A reference
+// (`$MAKE`, `${MAKEFLAGS}`, make's own `$(MAKE)`) is not a setting. SHELL is
+// left out: make does not take it from the environment.
+const MAKE_ENV_TEXT = /(?<![\w$.{(])(?:MAKE|MAKEFLAGS|GNUMAKEFLAGS|MFLAGS|MAKEFILES|MAKESHELL|\.SHELLFLAGS)(?![\w.])/;
+// make functions that run a command or write a file ($(shell ...), $(file >F,),
+// $(eval ...), $(guile ...)), $(call ...), which can name any of them, and a
+// function whose name is itself a reference (`$($F id)`). A value make expands
+// runs them wherever it comes from: a definition, the environment, a makefile
+// read from stdin. Matched on the text of the whole line, as MAKE_ENV_TEXT is.
+const MAKE_FUNCTION_TEXT = /\$[({]\s*(?:(?:shell|eval|file|guile|call)(?=[\s,)}])|\$)/;
+
+/** Whether a makefile make is told to read is stdin, a descriptor, or a path the shell builds first. */
+function makefileFromInput(file, cwd) {
+    if (file === '-' || /[$`]/.test(file)) return true;
+    const path = resolve(cwd ?? process.cwd(), file);
+    return path.startsWith('/dev/') || path.startsWith('/proc/');
+}
+
+/**
+ * make runs a command the command line chooses, not only the recipes of the
+ * reviewed makefiles: `--eval`/`-E` adds a rule, `-f -` (or /dev/stdin, a
+ * descriptor) reads a makefile from stdin, a definition of SHELL or
+ * .SHELLFLAGS replaces the recipe shell, a `!=` definition runs its value,
+ * and $(shell ...), $(file ...), $(eval ...) run when a value is expanded.
+ * MAKEFLAGS, GNUMAKEFLAGS and MAKEFILES carry the same options and makefiles
+ * in from the environment, and -e lets every exported variable override the
+ * makefile's (`CXX`, `.SHELLFLAGS`). Command strings a word carries
+ * (`'CXX=sh -c "..."'`) are checked after this, as for any other program.
+ */
+function checkMake(cmd, args, state) {
+    const refuse = (what, why) =>
+        block(
+            `Blocked: \`${cmd} ${what}\` ${why}, and ${cmd} is pre-approved, so that command would run with no prompt. ` +
+                'Build with the reviewed makefiles: `make -j8`, `make check`, `make -C build V=1 CXXFLAGS=...` are fine.'
+        );
+    if (state.makeText !== undefined) {
+        return refuse(
+            `(with \`${state.makeText}\` on the line)`,
+            'sets a variable make reads its options, makefiles or recipe shell from, or calls a make function that runs a command or writes a file'
+        );
+    }
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a.startsWith('--')) {
+            const eq = a.indexOf('=');
+            if (MAKE_EVAL.test(a)) return refuse(a, 'adds a rule whose recipe is any command');
+            if (MAKE_ENVIRONMENT.test(a)) return refuse(a, 'lets any exported variable, a carried command included, override the makefiles');
+            if (MAKE_FILE.test(a)) {
+                const file = eq === -1 ? args[++i] : a.slice(eq + 1);
+                if (file !== undefined && makefileFromInput(file, state.cwd)) return refuse(`${a} ${eq === -1 ? file : ''}`.trim(), 'reads a makefile that is not in the checkout');
+            }
+        } else if (/^-[^-]/.test(a)) {
+            for (let k = 1; k < a.length; k++) {
+                const letter = a[k];
+                if (letter === 'E') return refuse(a, 'adds a rule whose recipe is any command');
+                if (letter === 'e') return refuse(a, 'lets any exported variable, a carried command included, override the makefiles');
+                if (MAKE_OPTIONAL_LETTERS.includes(letter)) break;
+                if (MAKE_VALUE_LETTERS.includes(letter)) {
+                    const value = a.slice(k + 1) || args[++i];
+                    if (letter === 'f' && value !== undefined && makefileFromInput(value, state.cwd)) {
+                        return refuse(`-f ${value}`, 'reads a makefile that is not in the checkout');
+                    }
+                    break;
+                }
+            }
+        } else if (a.includes('=')) {
+            const left = a.slice(0, a.indexOf('='));
+            if (/!\s*$/.test(left)) return refuse(a, 'is a `!=` definition, which runs its value in a shell');
+            const name = left.replace(/[:+?]+\s*$/, '').trim().split(/\s+/).pop();
+            if (MAKE_CONTROL.has(name)) return refuse(a, 'sets the shell, the make or the options and makefiles make runs with');
+        }
+    }
+    return null;
+}
+
 const PKG_MANAGERS = new Set([
     'apt', 'apt-get', 'aptitude', 'dnf', 'dnf5', 'yum', 'zypper', 'pacman', 'yay', 'paru', 'rpm-ostree', 'apk', 'brew', 'snap',
     'flatpak', 'dpkg', 'rpm', 'port', 'pkg', 'nix-env', 'emerge', 'xbps-install', 'xbps-remove', 'transactional-update',
@@ -2316,7 +2422,10 @@ function checkSegment(words, state) {
         );
     }
     if (cmd === 'node' || cmd === 'nodejs') return checkNode(cmd, args, env);
-    if (MAKERS.has(cmd) || ['ninja', 'meson', 'cmake', 'checkinstall'].includes(cmd)) return checkInstall(cmd, args);
+    // make is also checked as any other program is: a command string a word
+    // carries (`make 'CXX=sh -c "..." #'`) is checked as a command line of its own.
+    if (MAKERS.has(cmd)) return checkInstall(cmd, args) ?? checkMake(cmd, args, state) ?? checkUnlistedProgram(w, inlineEnv, nested);
+    if (['ninja', 'meson', 'cmake', 'checkinstall'].includes(cmd)) return checkInstall(cmd, args);
     if (PKG_MANAGERS.has(cmd) || ['npm', 'pnpm', 'yarn', 'cargo', 'pip', 'pip3'].includes(cmd)) return checkPackages(cmd, args);
     if (DELETERS.has(cmd)) return checkDelete(cmd, args) ?? (cmd === 'find' ? checkFindExec(args, state) : null);
     if (OVERWRITERS.has(cmd)) return checkOverwrite(cmd, args);
@@ -2459,6 +2568,9 @@ export function checkCommand(command, state = {}) {
     if (arithmetic) return arithmetic;
     // A CDPATH set anywhere in the string can send `cd NAME` out of the checkout.
     if (command.includes('CDPATH')) state.cdpath = true;
+    // A make variable or function set anywhere in the string reaches a make on it; see checkMake().
+    const makeText = MAKE_ENV_TEXT.exec(command)?.[0] ?? MAKE_FUNCTION_TEXT.exec(command)?.[0];
+    if (makeText !== undefined) state.makeText ??= makeText;
     const substitutions = extractSubstitutions(command);
     let from = 0;
     for (const sub of substitutions) {
