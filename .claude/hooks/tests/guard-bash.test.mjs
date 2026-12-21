@@ -389,6 +389,8 @@ const allowed = [
     'CXX=g++ make -ek check CXXFLAGS=-O2',
     'make -C e check',
     'export CXX=g++; make -e all',
+    'export CXX=g++; CXX=clang++; make -e all',
+    'set -a; CXX=g++; make -e all',
     'export MAKEFLAGS=-j8; make check',
     'MAKEFILES=local.mk make check',
 ];
@@ -1475,6 +1477,13 @@ const blocked = [
     "CXX='$(shell id)'; export CXX; make -e all",
     "export CXX; CXX='$(shell id)'; make -e all",
     "export CXX=g++; CXX='$(shell id)'; export CXX; make -e all",
+    "export CXX=g++; CXX='$(shell id)'; make -e all",
+    "declare -x CXX=g++; CXX='$(shell id)'; make -e all",
+    "set -a; CXX='$(shell id)'; make -e all",
+    "set -o allexport; CXX='$(shell id)'; make -e all",
+    "export CXX=g++; declare CXX='$(shell id)'; make -e all",
+    "export CXX=g++; read CXX; make -e all",
+    "export CXX=g++; CXX=$(printf '%s' '$(shell id)'); make -e all",
     "CXX='$(shell id)' MAKEFLAGS=e make all",
     "MAKESHELL=/bin/x make -e all",
 ];

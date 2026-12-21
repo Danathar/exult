@@ -2179,6 +2179,15 @@ function checkUnlistedProgram(w, inlineEnv, state) {
     return null;
 }
 
+// A later assignment to a name that is exported (or any assignment once `set -a` is on) changes the
+// environment of a later `make -e`, so the value recorded for it is replaced (#605). A value the hook
+// cannot read (an expansion) is recorded as null, which `make -e` refuses.
+function recordAssignment(state, name, value) {
+    if (!/^[A-Za-z_]\w*$/.test(name)) return;
+    if (!state.allexport && !Object.hasOwn(state.exportedValues ?? {}, name)) return;
+    (state.exportedValues ??= {})[name] = typeof value === 'string' && !/[$`]/.test(value) ? value : null;
+}
+
 function checkSegment(words, state) {
     spend();
     const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
@@ -2208,6 +2217,7 @@ function checkSegment(words, state) {
             // (the GIT_CONFIG_* settings env, HOME) keeps its export.
             const name = Object.keys(inlineEnv).find(overwritesGitEnv);
             if (name !== undefined) return blockSettingsEnvOverwrite(name, `${name}=${inlineEnv[name]}`);
+            for (const [k, v] of Object.entries(inlineEnv)) recordAssignment(state, k, v);
             return null;
         }
         // `*` or `./*` as the command word runs the first file the directory
@@ -2368,6 +2378,8 @@ function checkSegment(words, state) {
             const eq = a.indexOf('=');
             const name = eq === -1 ? a : a.slice(0, eq);
             if (!exports && eq !== -1 && overwritesGitEnv(name)) return blockSettingsEnvOverwrite(name, `${cmd} ${a}`);
+            // `declare CXX=...` / `readonly CXX=...` reassigns an exported CXX.
+            if (!exports && eq !== -1) recordAssignment(state, name, a.slice(eq + 1));
             // An integer variable's value is arithmetic (`declare -i n=HOME=1`).
             if (cmd !== 'export' && eq !== -1) {
                 const arithmetic = arithmeticAssignment(a.slice(eq + 1));
@@ -2412,6 +2424,8 @@ function checkSegment(words, state) {
         // `for ((i = 0; ...))` names no variable: the reader splits the arithmetic off.
         const r = name === undefined ? null : assignedNameRefusal(cmd === 'printf' ? 'printf -v' : cmd, name);
         if (r) return r;
+        // What `read CXX` and the like store is not known: an exported CXX is no longer a value to read.
+        if (name !== undefined) recordAssignment(state, name, null);
     }
     // Both sides of a `[[ a -eq b ]]` number comparison are arithmetic, so the
     // comparison can assign (`[[ x=HOME=1 -eq 1 ]]`); a word of it that assigns is refused.
@@ -2425,6 +2439,14 @@ function checkSegment(words, state) {
             const name = /\b(?:XDG_CONFIG_HOME|HOME|PATH)\b/.exec(expr)?.[0] ?? 'GIT_CONFIG';
             return blockSettingsEnvOverwrite(name, `let ${expr}`);
         }
+    }
+    // `set -a` / `set -o allexport` exports every variable assigned after it, until `set +a` / `set +o allexport`.
+    if (cmd === 'set') {
+        args.forEach((a, i) => {
+            if (!/^[-+][A-Za-z]+$/.test(a)) return;
+            const on = a[0] === '-';
+            if (a.includes('a') || (a.includes('o') && args[i + 1] === 'allexport')) state.allexport = on;
+        });
     }
     if (cmd === 'export' || ((cmd === 'declare' || cmd === 'typeset') && args.some((a) => /^-[a-zA-Z]*x/.test(a)))) {
         for (const a of args) {
