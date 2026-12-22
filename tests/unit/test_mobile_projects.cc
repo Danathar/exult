@@ -56,5 +56,10 @@ TEST(android_passes_the_data_build_dir_to_the_engine_build) {
 	const std::string name = "EXULT_DATA_BUILD_DIR";
 	CHECK(contains(read_file("android/Makefile.am"), "--project-prop " + name + "=$(abs_top_builddir)/data"));
 	CHECK(contains(read_file("android/app/build.gradle.in"), "\"-D" + name + "=\" + project.getProperty('" + name + "')"));
-	CHECK(contains(read_file("android/app/src/main/cpp/dependencies/exult/CMakeLists.txt.in"), "CPPFLAGS=\"-I@" + name + "@"));
+	// ExternalProject_Add shell-quotes each argument of a step as a whole, so a
+	// 'CPPFLAGS="-I... $CPPFLAGS"' prefix would run as a command name and fail
+	// with "not found": pass it as a configure argument, without quotes.
+	const std::string cmake = read_file("android/app/src/main/cpp/dependencies/exult/CMakeLists.txt.in");
+	CHECK(contains(cmake, "<SOURCE_DIR>/configure CPPFLAGS=-I@" + name + "@ "));
+	CHECK(!contains(cmake, "CPPFLAGS=\""));
 }
