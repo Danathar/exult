@@ -58,8 +58,10 @@ TEST(android_passes_the_data_build_dir_to_the_engine_build) {
 	CHECK(contains(read_file("android/app/build.gradle.in"), "\"-D" + name + "=\" + project.getProperty('" + name + "')"));
 	// ExternalProject_Add shell-quotes each argument of a step as a whole, so a
 	// 'CPPFLAGS="-I... $CPPFLAGS"' prefix would run as a command name and fail
-	// with "not found": pass it as a configure argument, without quotes.
+	// with "not found": pass it as one configure argument. The generated headers are
+	// included both bare ("exult_flx.h", found in data/) and with a "data/" prefix
+	// ("data/exult_bg_flx.h", found in the build dir above it), so it needs both -I.
 	const std::string cmake = read_file("android/app/src/main/cpp/dependencies/exult/CMakeLists.txt.in");
-	CHECK(contains(cmake, "<SOURCE_DIR>/configure CPPFLAGS=-I@" + name + "@ "));
+	CHECK(contains(cmake, "<SOURCE_DIR>/configure \"CPPFLAGS=-I@" + name + "@ -I@" + name + "@/..\" "));
 	CHECK(!contains(cmake, "CPPFLAGS=\""));
 }
