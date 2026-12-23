@@ -62,7 +62,9 @@ APK_BUILD_TREE = $(APK_SOURCE_TREE) $(LIBSDL_JAVA_DIR) $(SHARED_IMAGE_ASSETS) $(
 
 # Pass SDL and Exult source directories to gradle as project properties
 SDL_SOURCE_DIR=$(abs_builddir)/sdl-src
-GRADLE_PROJECT_PROPS=--project-prop EXULT_SOURCE_DIR=$(abs_top_srcdir) --project-prop SDL_SOURCE_DIR=$(SDL_SOURCE_DIR)
+# EXULT_DATA_BUILD_DIR is where data/ writes exult_flx.h and the other generated headers; the
+# engine is configured in a build tree of its own (--disable-data) and finds them there.
+GRADLE_PROJECT_PROPS=--project-prop EXULT_SOURCE_DIR=$(abs_top_srcdir) --project-prop EXULT_DATA_BUILD_DIR=$(abs_top_builddir)/data --project-prop SDL_SOURCE_DIR=$(SDL_SOURCE_DIR)
 
 # Always call the gradle wrapper to update the APK
 .PHONY: $(ANDROID_APK)
