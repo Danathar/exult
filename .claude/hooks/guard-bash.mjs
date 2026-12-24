@@ -1469,8 +1469,11 @@ function makefileFromInput(file, cwd) {
  * and $(shell ...), $(file ...), $(eval ...) run when a value is expanded.
  * MAKEFLAGS, GNUMAKEFLAGS and MAKEFILES carry the same options and makefiles
  * in from the environment, and -e lets every exported variable override the
- * makefile's (`CXX`, `.SHELLFLAGS`). Command strings a word carries
- * (`'CXX=sh -c "..."'`) are checked after this, as for any other program.
+ * makefile's (`CXX`, `.SHELLFLAGS`). The value of a command-line definition is
+ * checked as a command line of its own, because make runs it through the shell
+ * wherever a recipe uses the variable (`CXX='git push --force #'`). Command
+ * strings a word carries (`'CXX=sh -c "..."'`) are checked after this, as for
+ * any other program.
  */
 function checkMake(cmd, args, state) {
     const refuse = (what, why) =>
@@ -1524,6 +1527,19 @@ function checkMake(cmd, args, state) {
             if (/!\s*$/.test(left)) return refuse(a, 'is a `!=` definition, which runs its value in a shell');
             const name = left.replace(/[:+?]+\s*$/, '').trim().split(/\s+/).pop();
             if (MAKE_CONTROL.has(name)) return refuse(a, 'sets the shell, the make or the options and makefiles make runs with');
+            // make pastes a definition's value into the recipe lines that use it and hands each line
+            // to the shell, so the value is a command line of its own (`CXX='git push --force #'`).
+            const value = a.slice(a.indexOf('=') + 1);
+            const carried = value ? checkCommand(value, Object.create(state)) : null;
+            if (carried) {
+                return {
+                    ...carried,
+                    reason:
+                        `Blocked: \`${cmd} ${a}\` carries a value that make hands to the shell, and ${cmd} is pre-approved, ` +
+                        'so it is checked as a command line of its own. ' +
+                        carried.reason.replace(/^Blocked: /, ''),
+                };
+            }
         }
     }
     return null;

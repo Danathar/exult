@@ -973,6 +973,12 @@ const blocked = [
     'make GNUMAKEFLAGS=-f- x',
     'make MAKEFILES=/dev/stdin x',
     "make 'CXX=sh -c \"git push --force\" #' all",
+    // a definition's value is pasted into recipe lines the shell runs, so it is read as a command line
+    "make CXX='git push --force #' all",
+    "make CC='git push --force;' all",
+    "make CXX='g++; git push --force' all",
+    "make 'CXX+=;git push --force #' all",
+    "make 'CXX:=git push --force #' all",
     "MAKEFLAGS='--eval=x: ; @id' make x",
     "env MAKEFLAGS='-E x:;id' make x",
     "export MAKEFLAGS='-E x:;id'; make x",

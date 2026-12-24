@@ -78,7 +78,8 @@ layer assumes the one inside it can fail.
    `GNUMAKEFLAGS` or `MAKEFILES` (on the command line or in the environment
    the line sets), `!=` definitions and `$(shell ...)`, `$(file ...)`,
    `$(eval ...)`, `$(guile ...)` or `$(call ...)` anywhere on the line; and a
-   command string a `make` argument carries is checked like any other.
+   command string a `make` argument carries, and the value of each
+   command-line definition (`CXX='git push --force #'`), is checked like any other.
    It is a backstop for honest mistakes, not a sandbox: it does not stop
    deliberate obfuscation (built strings, scripts written to disk, aliases),
    and it only covers Claude Code. Other agents rely on layers 1, 4 and 5.
