@@ -71,7 +71,15 @@ layer assumes the one inside it can fail.
    `gh api` mutation outside `repos/Danathar/exult`), the `gh` PR merge command,
    `git push` to anything but `origin` or to `master`, force pushes, new
    remotes, `sudo`, `make install` (always, `DESTDIR` or not), system package installs,
-   `curl | sh`, and deleting game data.
+   `curl | sh`, and deleting game data. Because `make` is pre-approved, the
+   guard also refuses the ways `make` runs a command chosen on its own
+   command line: `--eval`/`-E`, a makefile read from stdin or a descriptor,
+   `-e`, definitions of `SHELL`, `.SHELLFLAGS`, `MAKE`, `MAKEFLAGS`,
+   `GNUMAKEFLAGS` or `MAKEFILES` (on the command line or in the environment
+   the line sets), `!=` definitions and `$(shell ...)`, `$(file ...)`,
+   `$(eval ...)`, `$(guile ...)` or `$(call ...)` anywhere on the line; and a
+   command string a `make` argument carries, and the value of each
+   command-line definition (`CXX='git push --force #'`), is checked like any other.
    It is a backstop for honest mistakes, not a sandbox: it does not stop
    deliberate obfuscation (built strings, scripts written to disk, aliases),
    and it only covers Claude Code. Other agents rely on layers 1, 4 and 5.
