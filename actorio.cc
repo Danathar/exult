@@ -22,6 +22,7 @@
 #	include <config.h>
 #endif
 
+#include "actor_save_limits.h"
 #include "chunks.h"
 #include "databuf.h"
 #include "egg.h"
@@ -606,8 +607,7 @@ void Actor::write(ODataSource* nfile    // Generally 'npc.dat'.
 	// Lift is in high 4 bits.
 	usefun |= ((get_lift() & 15) << 12);
 	nfile->write2(usefun);
-	// Health is read back as a signed byte, so keep it in that range.
-	nfile->write1(std::clamp(get_property(Actor::health), -128, 127));
+	nfile->write1(Actor_save_limits::signed_byte(get_property(Actor::health)));
 	nfile->write1(0);    // Unknown 3 bytes.
 	nfile->write2(0);
 	nfile->write2(unused ? 0 : 1);    // Write 0 if unused.
@@ -653,9 +653,7 @@ void Actor::write(ODataSource* nfile    // Generally 'npc.dat'.
 	nfile->write2(iout);
 
 	// Write char. attributes.
-	// Strength has 6 bits in BG and 5 bits in SI; don't spill into the
-	// skin colour/freeze bits.
-	iout = std::clamp(get_property(Actor::strength), 0, Game::get_game_type() == BLACK_GATE ? 0x3F : 0x1F);
+	iout = Actor_save_limits::strength(get_property(Actor::strength), Game::get_game_type() == BLACK_GATE);
 	if (Game::get_game_type() != BLACK_GATE && npc_num == 0) {
 		iout |= (get_skin_color() & 3) << 5;
 	} else if (npc_num == 0) {
@@ -669,8 +667,7 @@ void Actor::write(ODataSource* nfile    // Generally 'npc.dat'.
 
 	nfile->write1(get_property(Actor::dexterity));
 
-	// Intelligence has 5 bits; the rest are flags.
-	iout = std::clamp(get_property(Actor::intelligence), 0, 0x1F);
+	iout = Actor_save_limits::intelligence(get_property(Actor::intelligence));
 	if (get_flag(Obj_flags::read)) {
 		iout |= 1 << 5;
 	}
@@ -683,7 +680,7 @@ void Actor::write(ODataSource* nfile    // Generally 'npc.dat'.
 	}
 	nfile->write1(iout);
 
-	iout = get_property(Actor::combat);
+	iout = Actor_save_limits::combat(get_property(Actor::combat));
 	if (get_flag(Obj_flags::petra)) {
 		iout |= 1 << 7;
 	}
@@ -695,7 +692,7 @@ void Actor::write(ODataSource* nfile    // Generally 'npc.dat'.
 	nfile->write1(get_effective_alignment());    // Effective alignment
 	// Exult is using the 2 unknown bytes to store magic, mana for all
 	//   NPC's, and to store temperature more simply.
-	const int magic = get_property(static_cast<int>(Actor::magic));
+	const int magic = Actor_save_limits::magic(get_property(static_cast<int>(Actor::magic)));
 	nfile->write1(magic | 0x80);    // Set high bit to flag new format.
 	nfile->write1(get_property(static_cast<int>(Actor::mana)));
 	nfile->write1(get_temperature());
@@ -777,7 +774,7 @@ void Actor::write(ODataSource* nfile    // Generally 'npc.dat'.
 	}
 
 	// Food
-	nfile->write1(get_property(Actor::food_level));
+	nfile->write1(Actor_save_limits::signed_byte(get_property(Actor::food_level)));
 
 	// Skip 7
 	for (i = 0; i < 7; i++) {
