@@ -104,10 +104,18 @@ scalefx_flags=()
 for flag in "${flags[@]}"; do
 	[ "$flag" = -MMD ] || scalefx_flags+=("$flag")
 done
-echo "== ScaleFX scaler regression test =="
-mkdir -p "$build"
-"$cxx" "${scalefx_flags[@]}" "${includes[@]}" "$root/imagewin/tests/test_scalefx.cc" -o "$build/test-scalefx"
-(cd "$root" && "$build/test-scalefx")
+
+# run_scalefx DIR [FLAG...]: build the ScaleFX test into DIR with FLAG... and run it.
+run_scalefx() {
+	local dir=$1
+	shift
+	echo "== ScaleFX scaler regression test =="
+	mkdir -p "$dir"
+	"$cxx" "${scalefx_flags[@]}" "$@" "${includes[@]}" "$root/imagewin/tests/test_scalefx.cc" -o "$dir/test-scalefx"
+	(cd "$root" && "$dir/test-scalefx")
+}
+
+run_scalefx "$build"
 
 if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	echo "== Second pass: AddressSanitizer and UndefinedBehaviorSanitizer =="
@@ -115,5 +123,7 @@ if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	# halt_on_error make the first report fail the run.
 	export ASAN_OPTIONS="detect_leaks=0:abort_on_error=1${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
 	export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1${UBSAN_OPTIONS:+:$UBSAN_OPTIONS}"
-	build_and_run "$build-asan" -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
+	sanitize_flags=(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+	build_and_run "$build-asan" "${sanitize_flags[@]}"
+	run_scalefx "$build-asan" "${sanitize_flags[@]}"
 fi
