@@ -80,6 +80,16 @@ layer assumes the one inside it can fail.
    `$(eval ...)`, `$(guile ...)` or `$(call ...)` anywhere on the line; and a
    command string a `make` argument carries, and the value of each
    command-line definition (`CXX='git push --force #'`), is checked like any other.
+   A shell with no script and no `-c` runs what it reads on stdin, so the text
+   the command line itself puts there is checked as if it were typed: what
+   `echo` or `printf` prints into it (`echo git log --output=x | bash`),
+   printf's format string included, a here-string (`bash <<< '...'`) and a
+   here-document (`bash <<'EOF'`, or `cat <<'EOF' | bash`). The printing command
+   may stand in a group or behind a wrapper, and the shell behind another
+   program (`setarch x86_64 sh`). Harmless text passes, and so does text for a
+   shell that has a script of its own. More than 65536 printed characters are
+   refused unread. Text that reaches a shell from a file or another program's
+   output, or through `source /dev/stdin`, is not read.
    It is a backstop for honest mistakes, not a sandbox: it does not stop
    deliberate obfuscation (built strings, scripts written to disk, aliases),
    and it only covers Claude Code. Other agents rely on layers 1, 4 and 5.
