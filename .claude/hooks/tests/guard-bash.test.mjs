@@ -61,6 +61,10 @@ const allowed = [
     'tests/e2e/run.sh',
     'autoreconf -v -i',
     './configure --enable-tools',
+    // ordinary values of the variables ./configure takes
+    "./configure --enable-mods CC='ccache gcc' CXX=g++ CXXFLAGS='-O2 -g' LDFLAGS=-L/usr/local/lib",
+    "./configure MKDIR_P='mkdir -p' INSTALL='install -c' LN_S='ln -s'",
+    "CXXFLAGS='-O2 -Wall' PKG_CONFIG_PATH=/opt/sdl3/lib/pkgconfig ./configure --prefix=/usr/local",
     'make -j8',
     'make --jobs -f Makefile x',
     'make --jobs=4 check',
@@ -979,6 +983,15 @@ const blocked = [
     "make CXX='g++; git push --force' all",
     "make 'CXX+=;git push --force #' all",
     "make 'CXX:=git push --force #' all",
+    // every definition is read, not only the first
+    "make V=1 CXX='git push --force #' all",
+    // configure writes the value into the makefiles, where the next plain make runs it
+    "./configure MKDIR_P='git push --force;'",
+    "./configure --enable-mods RANLIB='git push --force #' CXX=g++",
+    "./configure CXX=g++ MKDIR_P='git push --force;'",
+    "MKDIR_P='git push --force;' ./configure",
+    "env MKDIR_P='git push --force;' ./configure",
+    "timeout 60 ./configure MKDIR_P='git push --force;'",
     "MAKEFLAGS='--eval=x: ; @id' make x",
     "env MAKEFLAGS='-E x:;id' make x",
     "export MAKEFLAGS='-E x:;id'; make x",
