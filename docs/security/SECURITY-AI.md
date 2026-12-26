@@ -80,6 +80,8 @@ layer assumes the one inside it can fail.
    `$(eval ...)`, `$(guile ...)` or `$(call ...)` anywhere on the line; and a
    command string a `make` argument carries, and the value of each
    command-line definition (`CXX='git push --force #'`), is checked like any other.
+   The same goes for a variable given to `./configure`, as an argument or in
+   front of it, because `configure` writes it into the makefiles.
    It is a backstop for honest mistakes, not a sandbox: it does not stop
    deliberate obfuscation (built strings, scripts written to disk, aliases),
    and it only covers Claude Code. Other agents rely on layers 1, 4 and 5.
