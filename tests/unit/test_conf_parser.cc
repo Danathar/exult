@@ -46,6 +46,19 @@ TEST(conf_rejects_non_xml) {
 	CHECK(!c.key_exists("config/hello"));
 }
 
+TEST(conf_keeps_non_ascii_at_ends_of_text) {
+	// UTF-8 bytes are negative as signed char; they are not whitespace.
+	const std::string text = "\xC3\x8A"
+							 "tre \xC3\xA9";
+	Configuration     c;
+	CHECK(c.read_config_string("<config><a>" + text + "</a></config>"));
+	CHECK_EQ(value_of(c, "config/a"), text);
+
+	Configuration d;
+	CHECK(d.read_config_string("<config>\n<a>\n" + text + "\n</a>\n</config>\n"));
+	CHECK_EQ(value_of(d, "config/a"), text);
+}
+
 TEST(conf_bare_ampersand_is_literal) {
 	Configuration c;
 	CHECK(c.read_config_string("<config>\n<a>x &\n"));
