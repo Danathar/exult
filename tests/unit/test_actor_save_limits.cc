@@ -29,6 +29,13 @@ TEST(actor_save_signed_byte_stays_readable_as_signed) {
 	CHECK_EQ(Actor_save_limits::signed_byte(255), 127);
 }
 
+TEST(actor_save_unsigned_byte_does_not_wrap) {
+	CHECK_EQ(Actor_save_limits::unsigned_byte(-1), 0);
+	CHECK_EQ(Actor_save_limits::unsigned_byte(0), 0);
+	CHECK_EQ(Actor_save_limits::unsigned_byte(255), 255);
+	CHECK_EQ(Actor_save_limits::unsigned_byte(256), 255);
+}
+
 TEST(actor_save_strength_leaves_skin_and_freeze_bits_clear) {
 	CHECK_EQ(Actor_save_limits::strength(-1, true), 0);
 	CHECK_EQ(Actor_save_limits::strength(63, true), 63);

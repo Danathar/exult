@@ -32,6 +32,11 @@ namespace Actor_save_limits {
 		return std::clamp(value, -128, 127);
 	}
 
+	// Dexterity and mana: a whole byte, read back as unsigned.
+	inline int unsigned_byte(int value) {
+		return std::clamp(value, 0, 0xFF);
+	}
+
 	// Shares its byte with the skin colour and the freeze flag.
 	inline int strength(int value, bool black_gate) {
 		return std::clamp(value, 0, black_gate ? 0x3F : 0x1F);

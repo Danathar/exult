@@ -665,7 +665,7 @@ void Actor::write(ODataSource* nfile    // Generally 'npc.dat'.
 	}
 	nfile->write1(iout);
 
-	nfile->write1(get_property(Actor::dexterity));
+	nfile->write1(Actor_save_limits::unsigned_byte(get_property(Actor::dexterity)));
 
 	iout = Actor_save_limits::intelligence(get_property(Actor::intelligence));
 	if (get_flag(Obj_flags::read)) {
@@ -694,7 +694,7 @@ void Actor::write(ODataSource* nfile    // Generally 'npc.dat'.
 	//   NPC's, and to store temperature more simply.
 	const int magic = Actor_save_limits::magic(get_property(static_cast<int>(Actor::magic)));
 	nfile->write1(magic | 0x80);    // Set high bit to flag new format.
-	nfile->write1(get_property(static_cast<int>(Actor::mana)));
+	nfile->write1(Actor_save_limits::unsigned_byte(get_property(static_cast<int>(Actor::mana))));
 	nfile->write1(get_temperature());
 	int flags3 = 0;
 	if (get_flag(Obj_flags::met)) {
