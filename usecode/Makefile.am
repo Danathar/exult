@@ -42,6 +42,7 @@ libusecode_la_SOURCES += \
 	stackframe.h	\
 	ucserial.h	\
 	ucserial.cc	\
+	ucdeadparty.h	\
 	ucfunction.h	\
 	ucfunction_header.h	\
 	ucfunction.cc	\
