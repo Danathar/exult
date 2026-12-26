@@ -139,7 +139,9 @@
 //     from the line's text, as CDPATH is, so no form of assignment has to be
 //     followed. make is then checked as any other program: a command string a
 //     word carries (`make 'CXX=sh -c "..." #'`) is checked as though it stood
-//     alone, as for ./configure.
+//     alone, as for ./configure. The value of each `NAME=value` given to make
+//     or ./configure is read as a command line too, because configure writes
+//     it into the makefiles the next `make` runs.
 //   - package managers that change the system: apt, dnf, yum, zypper, pacman,
 //     rpm-ostree, apk, brew, snap, flatpak, dpkg, rpm and similar, with an
 //     install/remove/upgrade style subcommand or option (abbreviations such as
@@ -1462,6 +1464,35 @@ function makefileFromInput(file, cwd) {
 }
 
 /**
+ * A `NAME=value` given to make or ./configure, its value checked as a command
+ * line of its own (`CXX='git push --force #'`). make pastes the value into the
+ * recipe lines that use it and hands each line to the shell; configure writes
+ * it into the makefiles, where the next plain `make` does the same.
+ */
+function checkDefinitionValue(cmd, definition, state) {
+    const value = definition.slice(definition.indexOf('=') + 1);
+    const carried = value ? checkCommand(value, Object.create(state)) : null;
+    if (!carried) return null;
+    return {
+        ...carried,
+        reason:
+            `Blocked: \`${cmd} ${definition}\` carries a value that make hands to the shell, and ${cmd} is pre-approved, ` +
+            'so it is checked as a command line of its own. ' +
+            carried.reason.replace(/^Blocked: /, ''),
+    };
+}
+
+/** The definitions ./configure is given, as arguments or in the environment in front of it. */
+function checkConfigure(cmd, args, inlineEnv, state) {
+    const definitions = [...Object.entries(inlineEnv).map(([name, value]) => `${name}=${value}`), ...args.filter(isAssignment)];
+    for (const definition of definitions) {
+        const carried = checkDefinitionValue(cmd, definition, state);
+        if (carried) return carried;
+    }
+    return null;
+}
+
+/**
  * make runs a command the command line chooses, not only the recipes of the
  * reviewed makefiles: `--eval`/`-E` adds a rule, `-f -` (or /dev/stdin, a
  * descriptor) reads a makefile from stdin, a definition of SHELL or
@@ -1527,19 +1558,8 @@ function checkMake(cmd, args, state) {
             if (/!\s*$/.test(left)) return refuse(a, 'is a `!=` definition, which runs its value in a shell');
             const name = left.replace(/[:+?]+\s*$/, '').trim().split(/\s+/).pop();
             if (MAKE_CONTROL.has(name)) return refuse(a, 'sets the shell, the make or the options and makefiles make runs with');
-            // make pastes a definition's value into the recipe lines that use it and hands each line
-            // to the shell, so the value is a command line of its own (`CXX='git push --force #'`).
-            const value = a.slice(a.indexOf('=') + 1);
-            const carried = value ? checkCommand(value, Object.create(state)) : null;
-            if (carried) {
-                return {
-                    ...carried,
-                    reason:
-                        `Blocked: \`${cmd} ${a}\` carries a value that make hands to the shell, and ${cmd} is pre-approved, ` +
-                        'so it is checked as a command line of its own. ' +
-                        carried.reason.replace(/^Blocked: /, ''),
-                };
-            }
+            const carried = checkDefinitionValue(cmd, a, state);
+            if (carried) return carried;
         }
     }
     return null;
@@ -2508,6 +2528,7 @@ function checkSegment(words, state) {
     // make is also checked as any other program is: a command string a word
     // carries (`make 'CXX=sh -c "..." #'`) is checked as a command line of its own.
     if (MAKERS.has(cmd)) return checkInstall(cmd, args) ?? checkMake(cmd, args, state) ?? checkUnlistedProgram(w, inlineEnv, nested);
+    if (cmd === 'configure') return checkConfigure(cmd, args, inlineEnv, state) ?? checkUnlistedProgram(w, inlineEnv, nested);
     if (['ninja', 'meson', 'cmake', 'checkinstall'].includes(cmd)) return checkInstall(cmd, args);
     if (PKG_MANAGERS.has(cmd) || ['npm', 'pnpm', 'yarn', 'cargo', 'pip', 'pip3'].includes(cmd)) return checkPackages(cmd, args);
     if (DELETERS.has(cmd)) return checkDelete(cmd, args) ?? (cmd === 'find' ? checkFindExec(args, state) : null);
