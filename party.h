@@ -26,6 +26,7 @@
 #include "singles.h"
 #include "tiles.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
@@ -57,7 +58,8 @@ public:
 	Party_manager();
 
 	void set_count(int n) {    // For initializing from file.
-		party_count = n;
+		// A damaged saved game can hold any number.
+		party_count = std::clamp(n, 0, EXULT_PARTY_MAX);
 	}
 
 	void set_member(int i, int npcnum) {
