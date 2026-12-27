@@ -60,6 +60,7 @@
 #include "stackframe.h"
 #include "touchui.h"
 #include "tqueue.h"
+#include "ucdeadparty.h"
 #include "ucfunction.h"
 #include "ucinstruction_checks.h"
 #include "ucsched.h"
@@ -3316,6 +3317,8 @@ void Usecode_internal::write() {
 		out.write2(saved_pos.ty);
 		out.write2(saved_pos.tz);
 		out.write2(saved_map);    // Write saved map.
+		// Keep last: dead members that did not fit in the party slots.
+		write_usecode_dead_party(out, *partyman);
 	}
 	// Static variables. 1st, globals.
 	OFileDataSource nfile(USEVARS);
@@ -3425,6 +3428,15 @@ void Usecode_internal::read() {
 	if (!in.good()) {    // For compat. with older saves.
 		saved_map = -1;
 	}
+	read_usecode_dead_party(in, [this](int npc_num) {
+		Actor* npc = gwin->get_npc(npc_num);
+		// A living NPC in the dead list would join the party the next time
+		// their status is updated.  Members already restored from the party
+		// slots are not added twice.
+		if (npc && npc->is_dead()) {
+			partyman->add_to_dead_party(npc);
+		}
+	});
 }
 
 /*
