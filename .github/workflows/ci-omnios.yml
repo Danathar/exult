@@ -2,6 +2,8 @@ name: ci-omnios
 
 on:
   push:
+    branches: [master]
+    tags: ['**']
     paths:
       - "**"
       - "!android/**"

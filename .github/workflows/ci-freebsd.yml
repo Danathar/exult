@@ -2,6 +2,8 @@ name: ci-freebsd
 
 on:
   push:
+    branches: [master]
+    tags: ['**']
     paths:
       - "**"
       - "!android/**"

@@ -2,6 +2,8 @@ name: ci-ios
 
 on:
   push:
+    branches: [master]
+    tags: ['**']
     paths:
       - "**"
       - "!android/**"

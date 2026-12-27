@@ -2,6 +2,8 @@ name: ci-macos
 
 on:
   push:
+    branches: [master]
+    tags: ['**']
     paths:
       - "**"
       - "!android/**"

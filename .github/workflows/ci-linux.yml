@@ -2,6 +2,8 @@ name: ci-linux
 
 on:
   push:
+    branches: [master]
+    tags: ['**']
     paths:
       - "**"
       - "!android/**"

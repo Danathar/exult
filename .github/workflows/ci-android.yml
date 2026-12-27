@@ -2,6 +2,8 @@ name: ci-android
 
 on:
   push:
+    branches: [master]
+    tags: ['**']
     paths:
       - "**"
       - "!docs/**"
