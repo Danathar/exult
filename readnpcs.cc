@@ -31,6 +31,7 @@
 #include "miscinf.h"
 #include "monsters.h"
 #include "schedule.h"
+#include "schedule_table.h"
 #include "ucmachine.h"
 #include "utils.h"
 
@@ -181,45 +182,15 @@ void Game_window::write_npcs() {
 }
 
 /*
- *  Read in offsets.  When done, file is set to start of script names (if
- *  there are any).
- */
-
-std::unique_ptr<short[]> Set_to_read_schedules(
-		IStreamDataSource& sfile,
-		int&               num_npcs,           // # npc's returnes.
-		int&               entsize,            // Entry size returned.
-		int&               num_script_names    // # of usecode script names ret'd.
-) {
-	entsize          = 4;    // 4 is U7's size.
-	num_script_names = 0;
-	num_npcs         = sfile.read4();    // # of NPC's, not include Avatar.
-	if (num_npcs == -1) {                // Exult format?
-		entsize  = 8;
-		num_npcs = sfile.read4();
-	} else if (num_npcs == -2) {
-		entsize          = 8;
-		num_npcs         = sfile.read4();
-		num_script_names = sfile.read2();
-	}
-	auto offsets = std::make_unique<short[]>(num_npcs);
-	int  i;    // Read offsets with list of scheds.
-	for (i = 0; i < num_npcs; i++) {
-		offsets[i] = sfile.read2();
-	}
-	return offsets;
-}
-
-/*
  *  Read one NPC's schedule.
  */
 
-void Read_a_schedule(IStreamDataSource& sfile, int index, Actor* npc, int entsize, const short* offsets) {
-	const int cnt = offsets[index] - offsets[index - 1];
+void Read_a_schedule(IStreamDataSource& sfile, int index, Actor* npc, const Schedule_table& table) {
+	const int cnt = table.get_count(index);
 	// Read schedules into this array.
 	Actor::Schedule_list list(cnt);
 	unsigned char        ent[10];
-	if (entsize == 4) {    // U7 format?
+	if (table.entsize == 4) {    // U7 format?
 		for (auto& sched : list) {
 			sfile.read(reinterpret_cast<char*>(ent), 4);
 			sched.set4(ent);
@@ -254,16 +225,13 @@ void Game_window::read_schedules() {
 			}
 		}
 	}
-	int  num_npcs = 0;
-	int  entsize;
-	int  num_script_names;
-	auto offsets = Set_to_read_schedules(*sfile, num_npcs, entsize, num_script_names);
+	const Schedule_table table = read_schedule_table(*sfile);
 	Schedule_change::clear();
 	vector<std::string>& script_names = Schedule_change::get_script_names();
-	if (num_script_names) {
+	if (table.num_script_names) {
 		sfile->read2();    // Skip past total size.
-		script_names.reserve(num_script_names);
-		for (int i = 0; i < num_script_names; ++i) {
+		script_names.reserve(table.num_script_names);
+		for (int i = 0; i < table.num_script_names; ++i) {
 			const int   sz = sfile->read2();
 			std::string nm;
 			sfile->read(nm, sz);
@@ -271,10 +239,11 @@ void Game_window::read_schedules() {
 		}
 	}
 
+	const int num_npcs = static_cast<int>(table.offsets.size());
 	for (int i = 0; i < num_npcs - 1; i++) {    // Do each NPC, except Avatar.
 		// Avatar isn't included here.
 		Actor* npc = get_npc(i + 1);
-		Read_a_schedule(*sfile, i + 1, npc, entsize, offsets.get());
+		Read_a_schedule(*sfile, i + 1, npc, table);
 		cycle_load_palette();
 	}
 	cout.flush();
@@ -340,16 +309,16 @@ void Game_window::revert_schedules(Actor* npc) {
 		throw file_read_exception(SCHEDULE_DAT);
 	}
 
-	int  num_npcs;
-	int  entsize;
-	int  num_script_names;
-	auto offsets = Set_to_read_schedules(sfile, num_npcs, entsize, num_script_names);
-	if (num_script_names) {
+	const Schedule_table table = read_schedule_table(sfile);
+	if (!table.has_npc(npc->get_npc_num())) {
+		return;    // Not in the original file, so there is nothing to go back to.
+	}
+	if (table.num_script_names) {
 		const int sz = sfile.read2();
 		sfile.skip(sz);
 	}
 	// Seek to the right place
-	sfile.skip(offsets[npc->get_npc_num() - 1] * std::streamoff(entsize));
+	sfile.skip(table.offsets[npc->get_npc_num() - 1] * std::streamoff(table.entsize));
 
-	Read_a_schedule(sfile, npc->get_npc_num(), npc, entsize, offsets.get());
+	Read_a_schedule(sfile, npc->get_npc_num(), npc, table);
 }
