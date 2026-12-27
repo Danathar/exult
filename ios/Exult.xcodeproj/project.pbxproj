@@ -501,6 +501,7 @@
 		E700DC351A6E30A7006C8BE4 /* actions.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = actions.h; path = ../actions.h; sourceTree = "<group>"; };
 		E700DC361A6E30A7006C8BE4 /* actorio.cc */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = actorio.cc; path = ../actorio.cc; sourceTree = "<group>"; };
 		E700DC371A6E30A7006C8BE4 /* actors.cc */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = actors.cc; path = ../actors.cc; sourceTree = "<group>"; };
+		A5C70E5A2F0B4D1E9C638001 /* actor_save_limits.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = actor_save_limits.h; path = ../actor_save_limits.h; sourceTree = "<group>"; };
 		E700DC381A6E30A7006C8BE4 /* actors.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = actors.h; path = ../actors.h; sourceTree = "<group>"; };
 		E700DC3A1A6E30A7006C8BE4 /* args.cc */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = args.cc; path = ../args.cc; sourceTree = "<group>"; };
 		E700DC3B1A6E30A7006C8BE4 /* args.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = args.h; path = ../args.h; sourceTree = "<group>"; };
@@ -1132,6 +1133,7 @@
 				E700DC351A6E30A7006C8BE4 /* actions.h */,
 				E700DC361A6E30A7006C8BE4 /* actorio.cc */,
 				E700DC371A6E30A7006C8BE4 /* actors.cc */,
+				A5C70E5A2F0B4D1E9C638001 /* actor_save_limits.h */,
 				E700DC381A6E30A7006C8BE4 /* actors.h */,
 				E700DC3A1A6E30A7006C8BE4 /* args.cc */,
 				E700DC3B1A6E30A7006C8BE4 /* args.h */,
