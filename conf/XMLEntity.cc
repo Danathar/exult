@@ -315,11 +315,11 @@ static string close_tag(const string& s) {
 
 static void trim(string& s) {
 	// Clean off leading whitespace
-	while (s.length() && s[0] <= 32) {
+	while (s.length() && static_cast<unsigned char>(s[0]) <= 32) {
 		s = s.substr(1);
 	}
 	// Clean off trailing whitespace
-	while (s.length() && s[s.length() - 1] <= 32) {
+	while (s.length() && static_cast<unsigned char>(s[s.length() - 1]) <= 32) {
 		s.erase(s.length() - 1);
 	}
 }
@@ -371,7 +371,7 @@ bool XMLnode::xmlparse(const string& s, std::size_t& pos) {
 			}
 			++pos;
 			intag = false;
-			if (pos < s.length() && s[pos] < 32) {
+			if (pos < s.length() && static_cast<unsigned char>(s[pos]) < 32) {
 				++pos;
 			}
 			break;

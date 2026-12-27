@@ -6,6 +6,7 @@
 // (run-unit-tests.sh runs from the build directory).
 #include "harness.h"
 #include "conf/Configuration.h"
+#include "conf/XMLEntity.h"
 
 #include <cstdio>
 #include <fstream>
@@ -21,6 +22,16 @@ namespace {
 	void write_file(const char* name, const std::string& data) {
 		std::ofstream out(name, std::ios::binary);
 		out << data;
+	}
+
+	// Parses the rest of an <a> element (the input starts after its '<').
+	std::string text_of(const std::string& body) {
+		const std::string s   = "a>" + body + "</a>";
+		std::size_t       pos = 0;
+		XMLnode           node;
+		CHECK(node.xmlparse(s, pos));
+		CHECK_EQ(pos, s.size());
+		return node.value();
 	}
 }    // namespace
 
@@ -44,6 +55,44 @@ TEST(conf_rejects_non_xml) {
 	CHECK(!c.read_config_string("   \n\t"));
 	CHECK(!c.read_config_string(""));
 	CHECK(!c.key_exists("config/hello"));
+}
+
+TEST(conf_keeps_non_ascii_at_ends_of_text) {
+	// UTF-8 bytes are negative as signed char; they are not whitespace.
+	const std::string text = "\xC3\x8A"
+							 "tre \xC3\xA9";
+	Configuration     c;
+	CHECK(c.read_config_string("<config><a>" + text + "</a></config>"));
+	CHECK_EQ(value_of(c, "config/a"), text);
+
+	Configuration d;
+	CHECK(d.read_config_string("<config>\n<a>\n" + text + "\n</a>\n</config>\n"));
+	CHECK_EQ(value_of(d, "config/a"), text);
+}
+
+TEST(conf_trims_only_control_bytes_and_spaces) {
+	// Bytes up to 32 (space) are trimmed from both ends, 33 ('!') is kept.
+	// The parser drops one control byte right after '>', hence two at the start.
+	CHECK_EQ(text_of("\x1F\x1Fx"), std::string("x"));
+	CHECK_EQ(text_of(" x"), std::string("x"));
+	CHECK_EQ(text_of("!x"), std::string("!x"));
+	CHECK_EQ(text_of("x\x1F"), std::string("x"));
+	CHECK_EQ(text_of("x "), std::string("x"));
+	CHECK_EQ(text_of("x!"), std::string("x!"));
+}
+
+TEST(conf_drops_one_control_byte_after_angle_bracket) {
+	// A '>' in text is dropped, along with a following byte below 32.
+	CHECK_EQ(text_of("x>\x1Fy"), std::string("xy"));
+	CHECK_EQ(text_of("x> y"), std::string("x y"));
+	CHECK_EQ(text_of("x>!y"), std::string("x!y"));
+
+	// A '>' that ends the input leaves the position at the end, not past it.
+	const std::string s   = "a>";
+	std::size_t       pos = 0;
+	XMLnode           node;
+	CHECK(node.xmlparse(s, pos));
+	CHECK_EQ(pos, s.size());
 }
 
 TEST(conf_bare_ampersand_is_literal) {
