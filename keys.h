@@ -33,6 +33,7 @@
 #endif    // __GNUC__
 
 #include "game.h"
+#include "walk_keys.h"
 
 #include <map>
 #include <string>
@@ -72,6 +73,15 @@ class KeyBinder {
 private:
 	KeyMap bindings;
 
+	// Diagonal walking when two cardinal walk keys are held.
+	struct HeldWalkKey {
+		ActionType   act;
+		SDL_Scancode scancode;
+	};
+
+	mutable std::map<SDL_Keycode, HeldWalkKey> held_walk_keys;    // Held walk keys and their actions.
+	bool                                       HandleWalkKeys(const SDL_Event& ev, const ActionType* act) const;
+
 	std::vector<std::string> keyhelp;
 	std::vector<std::string> cheathelp;
 	std::vector<std::string> mapedithelp;
@@ -87,6 +97,7 @@ public:
 	/* Other methods */
 	void Flush() {
 		bindings.clear();
+		held_walk_keys.clear();
 		keyhelp.clear();
 		cheathelp.clear();
 		mapedithelp.clear();
