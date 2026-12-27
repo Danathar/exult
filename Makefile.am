@@ -115,6 +115,7 @@ EXULTSOURCES =	\
 	shapeid.h	\
 	singles.h	\
 	headers/saveinfo_checks.h	\
+	headers/schedule_table.h	\
 	headers/span.h	\
 	headers/walk_keys.h	\
 	headers/weather_save.h	\
