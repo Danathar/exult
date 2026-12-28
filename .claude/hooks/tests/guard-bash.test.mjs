@@ -1917,13 +1917,18 @@ const reachingRefused = [
     // read before the export, run after it
     [`for i in 1 2; do git diff; export ${EVIL}; done`, /GIT_EXTERNAL_DIFF set/],
     [`f() { git diff; }; eval 'export ${EVIL}'; f`, /GIT_EXTERNAL_DIFF set/],
+    // a substitution that passes the second reading does not end it
+    [`x=$(date); for i in 1 2; do git diff; export ${EVIL}; done`, /GIT_EXTERNAL_DIFF set/],
     [`function f { git diff; }; ${EVIL} f`, /`f` is a shell function/],
     [`f() { git diff; }; ${EVIL} eval f`, /`f` is a shell function/],
     ['f() { make -n; }; f >notes.txt', /`f` is a shell function/],
     ['f() { git log --stdin; }; f </etc/passwd', /reads a file that may lie outside/],
     ['g() { f >notes.txt; }; f() { make -n; }; g', /`f` is a shell function/],
+    // a function's arguments are still read as a command it may run
+    ['run() { "$@"; }; run git push --force origin x', /force/],
     ['while true; do make -n; done >>notes.txt', /`>notes.txt` on `make`/],
     ['{ git log --stdin; } </etc/passwd', /reads a file that may lie outside/],
+    ['case x in x) make -n;; esac >notes.txt', /`>notes.txt` on `make`/],
     // variables that load code, on every pre-approved command
     ['LD_PRELOAD=/tmp/x.so make -n', /`make` with LD_PRELOAD set/],
     ['LD_PRELOAD+=/tmp/x.so git log', /`git` with LD_PRELOAD\+ set/],
@@ -1940,11 +1945,15 @@ const reachingRefused = [
     ['set -a; . ./settings; node scripts/check-policies.mjs', /exports every variable/],
     ['set -euo allexport pipefail; git status', /exports every variable/],
     ["bash --rcfile rc -a -c 'git status'", /exports every variable/],
+    // only --rcfile and --init-file take the next word
+    ["bash --norc -a -c 'git status'", /exports every variable/],
     ["bash -a <<< 'git status'", /exports every variable/],
     ['f() { git status; }; set -a; f', /exports every variable/],
     // an option after echo's own words is part of what it prints
     ["printf '%s ' git log --output=x | bash", /--output=x/],
     ["printf -- 'git push --force origin x' | bash", /force/],
+    // the word after `--` is the format, whose escapes printf expands
+    ["printf -- 'true\\ngit push --force origin x\\n' | bash", /force/],
     ['echo -n git log --output=x | bash', /--output=x/],
 ];
 for (const [command, reason] of reachingRefused) {
@@ -1983,6 +1992,10 @@ const reachingAllowed = [
     'f() { git status; }; f >/dev/null',
     '{ echo a; echo b; } >notes.txt',
     'f() { echo a; }; f >notes.txt',
+    // a plain call does not read the commands before it again where it stands
+    'git status; f() { ls; }; cd /tmp; f',
+    // a git read makes no directory the cd after it could name
+    'git status; cd tests && git log -1',
     // read again after an export, from the directory the line started in
     'f() { git status; }; export GIT_PAGER=cat; f; cd /tmp',
     'echo git log -1 --oneline | bash',
@@ -1993,3 +2006,13 @@ for (const command of reachingAllowed) {
         assert.equal(r.status, 0, r.stderr);
     });
 }
+
+// Each level exports a value of its own, so each is read a second time after
+// its export. A second reading that started another one for the levels inside it
+// would double the work per level and run out of the time budget.
+test('substitutions nested deep, each with an export, are read within the time budget', () => {
+    let command = 'date';
+    for (let level = 1; level <= 30; level++) command = `x=$(${command}); export GIT_AUTHOR_NAME=a${level}`;
+    const r = run(command);
+    assert.equal(r.status, 0, r.stderr);
+});

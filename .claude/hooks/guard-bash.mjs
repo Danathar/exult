@@ -2314,15 +2314,17 @@ function withRedirects(words, from) {
  * `( ... ) >x`, `done >x`) also on the commands before it, which is where the
  * shell applies it; the reader hangs it on the closing word alone. Where the
  * group began is not tracked, so every earlier command on the line gets it.
+ * Read from the end, carrying what the closing words passed so far redirect, so
+ * a line of many groups is walked once.
  */
 function spreadGroupRedirects(segments) {
-    const spread = segments.slice();
-    segments.forEach((closer, at) => {
-        if (!closer.every((w) => GROUP_CLOSERS.has(w))) return;
-        if (closer.stdinFrom === undefined && !closer.outs?.length) return;
-        for (let k = 0; k < at; k++) spread[k] = withRedirects(spread[k], closer);
+    let after = {};
+    const spread = segments.slice().reverse().map((words) => {
+        const written = withRedirects(words, after);
+        if (words.every((w) => GROUP_CLOSERS.has(w))) after = written;
+        return written;
     });
-    return spread;
+    return spread.reverse();
 }
 
 // A shell function's name: `f() { ...; }` (also `f () ...`) and `function f ...`.
