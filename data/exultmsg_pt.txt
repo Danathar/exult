@@ -530,6 +530,8 @@
 0x771: Edição de terreno concluída
 0x772: Edição de terreno ativada
 0x773: Mapa #
+# cheat.cc
+0x774: Objetos de terreno só podem ser alterados no modo de edição de terreno
 
 #keys.cc - Action description strings
 #VOLUME_MIXER
