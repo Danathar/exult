@@ -111,8 +111,9 @@ an edit that `tests/mutation-equivalents.txt` does not list. Changed files the
 unit build never sees are skipped. Changed lines of the Claude Code hooks in
 `.claude/hooks/*.mjs` get JavaScript edits (`===` flipped, a string dropped
 from an array, an `if` forced, a `return block(...)` dropped) and run
-`node --test '.claude/hooks/tests/*.test.mjs' 'scripts/tests/*.test.mjs'`
-instead; without `node` they are skipped. It works on temporary copies and
+`node --test '.claude/hooks/tests/*.test.mjs'` instead, then
+`node --test 'scripts/tests/*.test.mjs'` unless the first already failed;
+without `node` they are skipped. It works on temporary copies and
 never edits the checkout.
 
 ```sh

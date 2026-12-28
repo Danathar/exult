@@ -18,8 +18,9 @@ needs SDL) are skipped: no unit test could catch a mutant there.
 The Claude Code hooks in `.claude/hooks/*.mjs` (outside `.claude/hooks/tests/`)
 are the assistant's command guard, so their changed lines get the same
 treatment with JavaScript edits, and each mutant runs
-`node --test '.claude/hooks/tests/*.test.mjs' 'scripts/tests/*.test.mjs'`
-instead of the unit build. A hook mutant `node --check` rejects is not
+`node --test '.claude/hooks/tests/*.test.mjs'` and then, unless that already
+failed, `node --test 'scripts/tests/*.test.mjs'` instead of the unit build. A
+mutant survives only when both pass. A hook mutant `node --check` rejects is not
 counted. Without `node` on the PATH the hooks are skipped.
 
 The edits, each applied on its own:
@@ -79,7 +80,11 @@ EQUIVALENTS_NAME = "tests/mutation-equivalents.txt"
 RUNNER = "tests/run-unit-tests.sh"
 SUFFIXES = (".cc", ".cpp", ".h")
 HOOKS = ".claude/hooks/"
-HOOK_TESTS = ["node", "--test", ".claude/hooks/tests/*.test.mjs", "scripts/tests/*.test.mjs"]
+# Run in this order; the first failure settles the verdict, so the rest are skipped.
+HOOK_TESTS = (
+    ["node", "--test", ".claude/hooks/tests/*.test.mjs"],
+    ["node", "--test", "scripts/tests/*.test.mjs"],
+)
 
 # The fields of one entry in the equivalents file, in the order they are
 # printed. `line` is informational: the key is the file, the nearest non-blank
@@ -384,14 +389,20 @@ def run_hook_tests(copy, timeout, file=None):
     """Return "passed", "failed" or "unbuilt" for the hook and script tests in `copy`.
 
     With `file`, a hook `node --check` rejects is "unbuilt" and not counted.
+    `timeout` limits all the commands in HOOK_TESTS together, not each one.
     """
     if file is not None and subprocess.run(["node", "--check", file], cwd=copy, capture_output=True).returncode:
         return "unbuilt"
-    try:
-        result = subprocess.run(HOOK_TESTS, cwd=copy, capture_output=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return "failed"
-    return "passed" if result.returncode == 0 else "failed"
+    deadline = None if timeout is None else time.monotonic() + timeout
+    for command in HOOK_TESTS:
+        left = None if deadline is None else max(0, deadline - time.monotonic())
+        try:
+            result = subprocess.run(command, cwd=copy, capture_output=True, timeout=left)
+        except subprocess.TimeoutExpired:
+            return "failed"
+        if result.returncode != 0:
+            return "failed"
+    return "passed"
 
 
 def judge(copies, mutants, timeouts, cxx, deadline=None):
@@ -478,7 +489,7 @@ def run(base, jobs, cxx, list_only=False, root=ROOT, budget_minutes=None):
         if hooks:
             started = time.monotonic()
             if run_hook_tests(copies[0], None) != "passed":
-                raise Unjudgeable(f"the unmutated hook tests fail; run {' '.join(HOOK_TESTS)} and fix them first")
+                raise Unjudgeable(f"the unmutated hook tests fail; run {' && '.join(map(' '.join, HOOK_TESTS))} and fix them first")
             timeouts["hook"] = 3 * (time.monotonic() - started) + 60
         mutants = []
         for path in sorted(changed):
