@@ -44,6 +44,7 @@
 #include "Gump_ToggleButton.h"
 #include "Gump_button.h"
 #include "Gump_manager.h"
+#include "Notebook_gump.h"
 #include "ShortcutBar_gump.h"
 #include "Text_button.h"
 #include "exult.h"
@@ -495,6 +496,8 @@ void GameDisplayOptions_gump::save_settings() {
 		// Re-translate text messages with the correct UTF-8 map
 		Game::setup_text();
 	}
+	// The automatic notes depend on both the language and the fonts
+	Notebook_gump::mark_auto_text_stale();
 
 	config->write_back();
 }
