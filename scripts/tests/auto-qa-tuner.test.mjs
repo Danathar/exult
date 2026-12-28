@@ -5,7 +5,19 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { analyze, percentile, renderReport, validateTuning, workflowStats, runTiming } from '../auto-qa-tuner.mjs';
+import {
+    analyze,
+    percentile,
+    renderReport,
+    validateTuning,
+    workflowStats,
+    runTiming,
+    selectRuns,
+    failureCause,
+    CHECKED_FAILURES,
+    FETCH_LIMIT,
+    TIMED_RUNS,
+} from '../auto-qa-tuner.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '..', '..');
@@ -227,4 +239,85 @@ test('CLI exits 2 without --jobs, since slowness cannot be judged from run times
     });
     assert.equal(res.status, 2);
     assert.match(res.stderr, /--jobs/);
+});
+
+const NOT_ACQUIRED = 'The job was not acquired by Runner of type hosted even after multiple attempts';
+
+/** A job of run `r` that no runner took: cancelled, no steps. */
+const unacquired = (r, annotations = [NOT_ACQUIRED]) => job(r, 0, 15, { conclusion: 'cancelled', steps: 0, annotations });
+
+test('runs no runner took are named next to the failing flag and still counted', () => {
+    const lost = [run({ conclusion: 'failure' }), run({ conclusion: 'failure' })];
+    const broken = run({ conclusion: 'failure' });
+    const jobs = [...lost.map((r) => unacquired(r)), job(broken, 1, 5, { conclusion: 'failure', steps: 4 })];
+    const r = analyze([...lost, broken, run()], jobs, tuning, NOW);
+    assert.equal(r.rows[0].stats.failed, 3);
+    assert.deepEqual(r.findings.map((f) => f.kind), ['failing']);
+    const report = renderReport(r, tuning);
+    assert.match(report, /flagged: failing \(no runner was acquired in 2 of 3 failed runs checked\)/);
+    assert.match(report, /3 of 4 completed runs failed .* Cause: no runner was acquired in 2 of 3/);
+});
+
+test('a failure is put down to the runner only when no failed job ran a step', () => {
+    const r = run({ conclusion: 'failure' });
+    const ran = job(r, 1, 5, { conclusion: 'failure', steps: 3 });
+    const skipped = job(r, 0, 0, { conclusion: 'skipped', steps: 0 });
+    assert.equal(failureCause([unacquired(r), skipped]), 'no-runner');
+    assert.equal(failureCause([unacquired(r), ran]), 'other');
+    assert.equal(failureCause([unacquired(r, ['something else'])]), 'other');
+    assert.equal(failureCause([unacquired(r, null)]), 'unreadable');
+    assert.equal(failureCause([]), 'other');
+});
+
+test('annotations that could not be read are reported, not guessed', () => {
+    const runs = [1, 2, 3].map(() => run({ conclusion: 'failure' }));
+    const r = analyze(runs, runs.map((x) => unacquired(x, null)), tuning, NOW);
+    assert.match(renderReport(r, tuning), /the cause could not be read for 3 of 3 failed runs checked/);
+});
+
+test('jobs are read for a spread of successful runs and the newest failures', () => {
+    const at = (i) => new Date(NOW.getTime() - i * 60000).toISOString();
+    const ok = Array.from({ length: TIMED_RUNS * 3 }, (_, i) => run({ createdAt: at(i) }));
+    const bad = Array.from({ length: CHECKED_FAILURES + 5 }, (_, i) => run({ createdAt: at(i), conclusion: 'failure' }));
+    const ids = new Set(selectRuns([...ok, ...bad], tuning, NOW));
+    assert.equal(ids.size, TIMED_RUNS + CHECKED_FAILURES);
+    assert.ok(ids.has(ok[0].databaseId) && ids.has(ok.at(-1).databaseId));
+    assert.ok(ids.has(bad[0].databaseId) && !ids.has(bad.at(-1).databaseId));
+});
+
+test('a run list cut off at the limit states the window it covers', () => {
+    const runs = Array.from({ length: FETCH_LIMIT }, () => run());
+    const report = renderReport(analyze(runs, [], tuning, NOW), tuning);
+    assert.match(report, /Incomplete window:\*\* the run list of CI .* from 2026-10-10T00:00:00\.000Z on/);
+    assert.doesNotMatch(renderReport(analyze(runs.slice(1), [], tuning, NOW), tuning), /Incomplete window/);
+});
+
+test('the fetch step lists each workflow on its own, so the limit is not shared', { skip: process.platform !== 'linux' }, () => {
+    const yml = readFileSync(join(repoRoot, '.github/workflows/auto-qa.yml'), 'utf8');
+    const block = yml.split('- name: Fetch recent workflow runs')[1].split('- name:')[0].split('run: |\n')[1];
+    const dir = mkdtempSync(join(tmpdir(), 'autoqa-fetch-'));
+    try {
+        mkdirSync(join(dir, '.github'));
+        writeFileSync(join(dir, '.github/auto-qa-tuning.json'), JSON.stringify({ window_days: 14, workflows: ['CI', 'ci-ios', 'absent'] }));
+        // Stands in for gh: knows two workflows and returns one run for the one asked for.
+        const fake = [
+            '#!/usr/bin/env bash',
+            'if [ "$1" = workflow ]; then printf "CI\\nci-ios\\n"; exit 0; fi',
+            'while [ $# -gt 0 ]; do [ "$1" = --workflow ] && name="$2"; shift; done',
+            '[ -n "$name" ] || exit 1',
+            'printf \'[{"workflowName":"%s"}]\' "$name"',
+        ].join('\n');
+        writeFileSync(join(dir, 'gh'), fake, { mode: 0o755 });
+        const res = spawnSync('bash', ['-c', block], {
+            cwd: dir,
+            encoding: 'utf8',
+            env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+        });
+        assert.equal(res.status, 0, res.stderr);
+        const names = JSON.parse(readFileSync(join(dir, 'runs.json'), 'utf8')).map((r) => r.workflowName);
+        assert.deepEqual(names, ['CI', 'ci-ios']);
+        assert.match(res.stdout, /No workflow named 'absent'/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });
