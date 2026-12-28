@@ -985,11 +985,15 @@ void Notebook_gump::load_auto_text() {
 	if (filename == "(default)") {
 		config->set(key, filename, true);
 		read_auto_text();
+	} else if (!U7exists(filename)) {
+		// A missing file only gives a failed stream, not an exception
+		cerr << "Autonotes file '" << filename << "' not found, falling back to default autonotes." << endl;
+		read_auto_text();
 	} else {
 		try {
 			read_auto_text_file(filename.c_str());
 		} catch (file_open_exception&) {
-			cerr << "Autonotes file '" << filename << "' not found, falling back to default autonotes." << endl;
+			cerr << "Autonotes file '" << filename << "' cannot be opened, falling back to default autonotes." << endl;
 			read_auto_text();
 		}
 	}

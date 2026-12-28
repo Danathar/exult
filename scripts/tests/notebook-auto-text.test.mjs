@@ -38,6 +38,8 @@ test('a note whose text is not read yet uses the same loader', () => {
 test('the loader tries the custom file and falls back to the default notes', () => {
     const load = body('gumps/Notebook_gump.cc', 'void Notebook_gump::load_auto_text()');
     assert.match(load, /"\/autonotes"/);
+    // A missing file throws nothing, so it has to be looked for before reading.
+    assert.match(load, /else if \(!U7exists\(filename\)\) \{[^}]*read_auto_text\(\);\s*\} else \{/);
     assert.match(load, /read_auto_text_file\([^)]*\(\)\);\s*\} catch \(file_open_exception&\) \{[^}]*read_auto_text\(\);/);
 });
 
