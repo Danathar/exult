@@ -133,6 +133,17 @@ public:
 		return diff >= c_num_tiles / 2 ? (diff - c_num_tiles) : (diff <= -c_num_tiles / 2 ? (diff + c_num_tiles) : diff);
 	}
 
+	// An object that turns around its center gets a new hot spot. Move 'dest', a
+	// hot-spot destination figured before the turn, to match, so that the center
+	// still ends up at the same place.
+	static Tile_coord dest_after_turn(
+			const Tile_coord& dest, const Tile_coord& old_hot, const Tile_coord& new_hot, const Tile_coord& old_center,
+			const Tile_coord& new_center) {
+		const int shiftx = delta(old_hot.tx, new_hot.tx) - delta(old_center.tx, new_center.tx);
+		const int shifty = delta(old_hot.ty, new_hot.ty) - delta(old_center.ty, new_center.ty);
+		return Tile_coord((dest.tx + shiftx + c_num_tiles) % c_num_tiles, (dest.ty + shifty + c_num_tiles) % c_num_tiles, dest.tz);
+	}
+
 	// Path finder cost estimate from 'from' to 'to', going the short way
 	// round the world: 2 per straight step, 3 per diagonal step.
 	static int path_estimate(const Tile_coord& from, const Tile_coord& to) {
