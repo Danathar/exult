@@ -87,6 +87,10 @@ layer assumes the one inside it can fail.
    the line hands it over: in front of a shell, `eval` or a function call,
    exported before a function or trap action runs, or assigned after `set -a`.
    A write after a group (`{ make -n; } >file`) counts for the commands in it.
+   A git command that runs only after the line has left the checkout is refused
+   even when it is written before the `cd`: in a function called later, a trap
+   action, or a loop's next pass. Text given to `source /dev/stdin` is read as
+   commands, as text given to a shell is.
    It is a backstop for honest mistakes, not a sandbox: it does not stop
    deliberate obfuscation (built strings, scripts written to disk, aliases),
    and it only covers Claude Code. Other agents rely on layers 1, 4 and 5.
