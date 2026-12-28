@@ -2121,6 +2121,8 @@ const substitutionAfterCdAllowed = [
     'cd "$(git rev-parse --show-toplevel)"',
     // the reader lists this substitution twice
     '(( n = 1 << 2 )); cd "$(git rev-parse --show-toplevel)"',
+    // and runs before a later cd out of the checkout
+    '(( n = 1 << 2 )); cd "$(git rev-parse --show-toplevel)"; cd /tmp',
     // a cd in the text of a heredoc is no command
     'cat <<EOF\ncd /tmp\n$(git log -1)\nEOF',
 ];
