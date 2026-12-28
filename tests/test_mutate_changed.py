@@ -455,5 +455,52 @@ class HookRun(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+class HookTests(unittest.TestCase):
+    """run_hook_tests(), with the node commands replaced by a stub."""
+
+    def run_with(self, *outcomes, timeout=100, clock=None):
+        """Return (verdict, calls); each outcome is an exit status or an exception."""
+        calls = []
+        results = iter(outcomes)
+
+        def fake_run(command, **kwargs):
+            calls.append((command, kwargs["timeout"]))
+            outcome = next(results)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return subprocess.CompletedProcess(command, outcome)
+
+        ticks = iter(clock or [0, 0, 0])
+        with mock.patch.object(mc.subprocess, "run", fake_run), \
+                mock.patch.object(mc.time, "monotonic", lambda: next(ticks)):
+            return mc.run_hook_tests("copy", timeout), calls
+
+    def test_passes_only_after_every_command_passed(self):
+        verdict, calls = self.run_with(0, 0)
+        self.assertEqual(verdict, "passed")
+        self.assertEqual([command[-1] for command, _ in calls],
+                         [".claude/hooks/tests/*.test.mjs", "scripts/tests/*.test.mjs"])
+
+    def test_first_failure_skips_the_rest(self):
+        verdict, calls = self.run_with(1)
+        self.assertEqual(verdict, "failed")
+        self.assertEqual(len(calls), 1)
+
+    def test_second_failure_is_still_a_failure(self):
+        verdict, calls = self.run_with(0, 1)
+        self.assertEqual(verdict, "failed")
+        self.assertEqual(len(calls), 2)
+
+    def test_the_commands_share_one_time_limit(self):
+        verdict, calls = self.run_with(0, subprocess.TimeoutExpired("node", 30), clock=[0, 0, 70])
+        self.assertEqual(verdict, "failed")
+        self.assertEqual([limit for _, limit in calls], [100, 30])
+
+    def test_no_time_limit_for_the_baseline(self):
+        verdict, calls = self.run_with(0, 0, timeout=None)
+        self.assertEqual(verdict, "passed")
+        self.assertEqual([limit for _, limit in calls], [None, None])
+
+
 if __name__ == "__main__":
     unittest.main()

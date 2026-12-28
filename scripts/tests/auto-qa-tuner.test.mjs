@@ -292,6 +292,13 @@ test('a run list cut off at the limit states the window it covers', () => {
     assert.doesNotMatch(renderReport(analyze(runs.slice(1), [], tuning, NOW), tuning), /Incomplete window/);
 });
 
+// The mutation job runs these tests in a bare Debian container, and the fetch
+// test below needs the real jq.
+test('the mutation job installs jq for the fetch test', () => {
+    const yml = readFileSync(join(repoRoot, '.github/workflows/mutation.yml'), 'utf8');
+    assert.match(yml, /apt-get install .* jq( |$)/m);
+});
+
 test('the fetch step lists each workflow on its own, so the limit is not shared', { skip: process.platform !== 'linux' }, () => {
     const yml = readFileSync(join(repoRoot, '.github/workflows/auto-qa.yml'), 'utf8');
     const block = yml.split('- name: Fetch recent workflow runs')[1].split('- name:')[0].split('run: |\n')[1];

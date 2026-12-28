@@ -82,6 +82,11 @@ layer assumes the one inside it can fail.
    command-line definition (`CXX='git push --force #'`), is checked like any other.
    The same goes for a variable given to `./configure`, as an argument or in
    front of it, because `configure` writes it into the makefiles.
+   A pre-approved command is also refused when a variable that runs other code
+   reaches it (`LD_PRELOAD`, `BASH_ENV`, `GIT_EXTERNAL_DIFF`), however
+   the line hands it over: in front of a shell, `eval` or a function call,
+   exported before a function or trap action runs, or assigned after `set -a`.
+   A write after a group (`{ make -n; } >file`) counts for the commands in it.
    It is a backstop for honest mistakes, not a sandbox: it does not stop
    deliberate obfuscation (built strings, scripts written to disk, aliases),
    and it only covers Claude Code. Other agents rely on layers 1, 4 and 5.

@@ -1894,3 +1894,125 @@ test('a make line naming a control variable is refused with the text that matche
         assert.match(r.stderr, new RegExp(`\\(with \`${text.replace(/[$(]/g, '\\$&')}\` on the line\\)`), command);
     }
 });
+
+// Settings and redirections that reach a pre-approved command from elsewhere on
+// the line. The shared refusal list (tests/fixtures/gate-refusal-corpus.json)
+// holds the plain forms; these are the neighbours it does not have.
+const EVIL = 'GIT_EXTERNAL_DIFF=/tmp/evil';
+const reachingRefused = [
+    [`${EVIL} bash -c 'git diff'`, /GIT_EXTERNAL_DIFF set/],
+    [`${EVIL} bash <<< 'git diff'`, /GIT_EXTERNAL_DIFF set/],
+    [`${EVIL} env -S 'git diff'`, /GIT_EXTERNAL_DIFF set/],
+    [`${EVIL} watch git diff`, /GIT_EXTERNAL_DIFF set/],
+    [`${EVIL} flock /tmp/l -c 'git diff'`, /GIT_EXTERNAL_DIFF set/],
+    [`${EVIL} find . -exec git diff {} \\;`, /GIT_EXTERNAL_DIFF set/],
+    [`${EVIL} setarch x86_64 bash -c 'git diff'`, /GIT_EXTERNAL_DIFF set/],
+    [`${EVIL} bash -c 'eval "git diff"'`, /GIT_EXTERNAL_DIFF set/],
+    // a harmless value in front does not hide what the string exports
+    ["GIT_PAGER=cat bash -c 'export GIT_PAGER=/tmp/evil; git log'", /GIT_PAGER set/],
+    ["export GIT_PAGER=/tmp/evil; GIT_PAGER=cat bash -c 'git log'", /GIT_PAGER set/],
+    // a new value for a name already exported
+    ['export GIT_PAGER=cat; GIT_PAGER=/tmp/evil; git log', /GIT_PAGER set/],
+    ['export GIT_PAGER=cat; GIT_PAGER=/tmp/evil; GIT_PAGER=cat; git log', /GIT_PAGER set/],
+    // read before the export, run after it
+    [`for i in 1 2; do git diff; export ${EVIL}; done`, /GIT_EXTERNAL_DIFF set/],
+    [`f() { git diff; }; eval 'export ${EVIL}'; f`, /GIT_EXTERNAL_DIFF set/],
+    // a substitution that passes the second reading does not end it
+    [`x=$(date); for i in 1 2; do git diff; export ${EVIL}; done`, /GIT_EXTERNAL_DIFF set/],
+    [`function f { git diff; }; ${EVIL} f`, /`f` is a shell function/],
+    [`f() { git diff; }; ${EVIL} eval f`, /`f` is a shell function/],
+    ['f() { make -n; }; f >notes.txt', /`f` is a shell function/],
+    ['f() { git log --stdin; }; f </etc/passwd', /reads a file that may lie outside/],
+    ['g() { f >notes.txt; }; f() { make -n; }; g', /`f` is a shell function/],
+    // a function's arguments are still read as a command it may run
+    ['run() { "$@"; }; run git push --force origin x', /force/],
+    ['while true; do make -n; done >>notes.txt', /`>notes.txt` on `make`/],
+    ['{ git log --stdin; } </etc/passwd', /reads a file that may lie outside/],
+    ['case x in x) make -n;; esac >notes.txt', /`>notes.txt` on `make`/],
+    // variables that load code, on every pre-approved command
+    ['LD_PRELOAD=/tmp/x.so make -n', /`make` with LD_PRELOAD set/],
+    ['LD_PRELOAD+=/tmp/x.so git log', /`git` with LD_PRELOAD\+ set/],
+    ['LD_PRELOAD=/tmp/x.so node scripts/check-policies.mjs', /`node` with LD_PRELOAD set/],
+    ['BASH_ENV=/tmp/x ./configure', /`configure` with BASH_ENV set/],
+    ['BASH_ENV=/tmp/x bash -n a.sh', /`bash -n` with BASH_ENV set/],
+    ['export SHELLOPTS; ./configure', /`configure` with SHELLOPTS set/],
+    ["PS4='$(id)' ./configure", /`configure` with PS4 set/],
+    ['PATH=planted:$PATH clang-format --dry-run a.cc', /`clang-format` with PATH set/],
+    ['PATH=planted:$PATH bash -n a.sh', /`bash -n` with PATH set/],
+    // every variable the shell assigns is exported
+    ['set -a; . ./settings; git status', /exports every variable/],
+    ['set -a; . ./settings; make -n', /exports every variable/],
+    ['set -a; . ./settings; node scripts/check-policies.mjs', /exports every variable/],
+    ['set -euo allexport pipefail; git status', /exports every variable/],
+    ["bash --rcfile rc -a -c 'git status'", /exports every variable/],
+    // only --rcfile and --init-file take the next word
+    ["bash --norc -a -c 'git status'", /exports every variable/],
+    ["bash -a <<< 'git status'", /exports every variable/],
+    ['f() { git status; }; set -a; f', /exports every variable/],
+    // an option after echo's own words is part of what it prints
+    ["printf '%s ' git log --output=x | bash", /--output=x/],
+    ["printf -- 'git push --force origin x' | bash", /force/],
+    // the word after `--` is the format, whose escapes printf expands
+    ["printf -- 'true\\ngit push --force origin x\\n' | bash", /force/],
+    ['echo -n git log --output=x | bash', /--output=x/],
+];
+for (const [command, reason] of reachingRefused) {
+    test(`refuses what reaches a command from elsewhere on the line: ${command}`, () => {
+        const r = run(command);
+        assert.equal(r.status, 2, `expected block, got exit ${r.status}`);
+        assert.match(r.stderr, reason);
+    });
+}
+
+const reachingAllowed = [
+    'GIT_PAGER=cat bash -c \'git log -1\'',
+    'GIT_AUTHOR_NAME=x eval git log -1',
+    'CFLAGS=-O2 bash -c \'make -n\'',
+    'export CFLAGS=-O2; f() { make -n; }; f',
+    // the setting lasts only as long as the command it stands in front of
+    `${EVIL} true; git diff`,
+    `${EVIL} bash -c true; git diff`,
+    `${EVIL} eval true; git diff`,
+    "PATH=tools:$PATH bash -c 'ls'; git status",
+    // allexport that never reaches a checked command, or is not turned on
+    'set -a; . ./settings; ls',
+    'set -e; git status',
+    'set -euo pipefail; make -n',
+    'set -o pipefail; git status',
+    'set +a; git status',
+    'set -- -a; git status',
+    'shopt -s globstar; git status',
+    "bash -c 'git status' -a",
+    'x=$(set -a; . ./settings; echo $V); git status',
+    "bash -a -c 'true'; git status",
+    // redirections on a group or a call that write no file
+    '{ git status; make -n; } 2>&1 | tail -5',
+    'for i in 1 2; do bash -n a.sh; done 2>/dev/null',
+    'f() { git status; }; f 2>&1',
+    'f() { git status; }; f >/dev/null',
+    '{ echo a; echo b; } >notes.txt',
+    'f() { echo a; }; f >notes.txt',
+    // a plain call does not read the commands before it again where it stands
+    'git status; f() { ls; }; cd /tmp; f',
+    // a git read makes no directory the cd after it could name
+    'git status; cd tests && git log -1',
+    // read again after an export, from the directory the line started in
+    'f() { git status; }; export GIT_PAGER=cat; f; cd /tmp',
+    'echo git log -1 --oneline | bash',
+];
+for (const command of reachingAllowed) {
+    test(`allows an ordinary neighbour: ${command}`, () => {
+        const r = run(command);
+        assert.equal(r.status, 0, r.stderr);
+    });
+}
+
+// Each level exports a value of its own, so each is read a second time after
+// its export. A second reading that started another one for the levels inside it
+// would double the work per level and run out of the time budget.
+test('substitutions nested deep, each with an export, are read within the time budget', () => {
+    let command = 'date';
+    for (let level = 1; level <= 30; level++) command = `x=$(${command}); export GIT_AUTHOR_NAME=a${level}`;
+    const r = run(command);
+    assert.equal(r.status, 0, r.stderr);
+});
