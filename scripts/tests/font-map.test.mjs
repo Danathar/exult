@@ -1,6 +1,7 @@
 // Checks the codes that data/fonts/font_map.txt gives to special letters in the
-// built-in fonts, and that the fonts have a drawn frame for the newest letters.
-// How each glyph looks is not checked.
+// built-in fonts, that the message and autonote texts use only mapped letters,
+// and that the fonts have a drawn frame for the newest letters. How each glyph
+// looks is not checked.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,7 +9,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const fontDir = path.resolve(here, '..', '..', 'data', 'fonts');
+const dataDir = path.resolve(here, '..', '..', 'data');
+const fontDir = path.join(dataDir, 'fonts');
 const fontMap = fs.readFileSync(path.join(fontDir, 'font_map.txt'), 'utf8');
 
 // UTF-8 bytes (hex) to font code, from the `builtin` section.
@@ -31,6 +33,38 @@ test('no special letter uses the tab, line feed or carriage return code', () => 
 test('the inverted marks are keyed on their own UTF-8 bytes and codes', () => {
     assert.equal(map.get('C2A1'), 0x85, 'inverted exclamation mark');
     assert.equal(map.get('C2BF'), 0x86, 'inverted question mark');
+});
+
+// The message and autonote texts that the game draws, relative to data/.
+function textFiles() {
+    const matching = (dir, pattern) =>
+        fs.readdirSync(path.join(dataDir, dir)).filter((file) => pattern.test(file)).map((file) => path.join(dir, file));
+    return [
+        ...matching('.', /^exultmsg.*\.txt$/),
+        ...matching('bg', /^autonotes.*\.txt$/),
+        ...matching('si', /^autonotes.*\.txt$/),
+    ];
+}
+
+// An unmapped letter shows up only on screen. Comment lines are never drawn.
+test('the built-in and original fonts map every letter above ASCII in the texts', () => {
+    const files = textFiles();
+    assert.ok(files.length > 0, 'no texts found');
+    const used = files.flatMap((file) => {
+        const lines = fs.readFileSync(path.join(dataDir, file), 'utf8').split('\n');
+        const text = lines.filter((line) => !line.startsWith('#')).join('\n');
+        return [...new Set(text)].filter((ch) => ch.codePointAt(0) > 127).map((ch) => [file, ch]);
+    });
+    assert.ok(used.length > 0, 'no letters above ASCII found');
+    for (const name of ['builtin', 'original']) {
+        const section = new RegExp(`^%%section ${name}\\r?$([\\s\\S]*?)^%%endsection`, 'm').exec(fontMap);
+        assert.ok(section, `font_map.txt has no ${name} section`);
+        const mapped = new Set([...section[1].matchAll(/^:([0-9A-F]+)\//gm)].map(([, utf8]) => utf8));
+        const missing = used
+            .filter(([, ch]) => !mapped.has(Buffer.from(ch).toString('hex').toUpperCase()))
+            .map(([file, ch]) => `${file}: U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
+        assert.deepEqual(missing, [], name);
+    }
 });
 
 // UTF-8 bytes, code and plain letter of the letters added for Portuguese.
