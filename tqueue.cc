@@ -265,6 +265,8 @@ void Time_queue::activate_mapedit(uint32 curtime    // Current time.
 	}
 
 	const Main_actor* const avatar = Game_window::get_instance()->get_main_actor();
+	// While paused, the avatar can re-add itself already due, so run it only once.
+	bool avatar_ran = false;
 	for (auto it = data.begin(); it != data.end() && !(curtime < it->time);) {
 		auto next = it;
 		++next;    // Get ->next in case we erase.
@@ -274,7 +276,8 @@ void Time_queue::activate_mapedit(uint32 curtime    // Current time.
 		if (obj == nullptr && sp_obj) {
 			obj = sp_obj.get();
 		}
-		if (obj != nullptr && (obj == avatar || obj->always)) {
+		if (obj != nullptr && ((obj == avatar && !avatar_ran) || obj->always)) {
+			avatar_ran = avatar_ran || obj == avatar;
 			obj->queue_cnt--;
 			const uintptr udata = ent.udata;
 			data.erase(it);

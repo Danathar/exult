@@ -17,7 +17,8 @@
  */
 
 // Time_queue in map edit mode: an event handler may remove other entries,
-// including the one that was due next (a follower going dormant).
+// including the one that was due next (a follower going dormant). While paused,
+// a handler's re-added entry can be due at once, and must wait for the next call.
 
 // Skip the engine headers tqueue.cc includes and provide only what it uses.
 #define INCL_ACTORS
@@ -33,10 +34,15 @@ public:
 	Time_queue*     queue  = nullptr;
 	Time_sensitive* victim = nullptr;
 	int             runs   = 0;
+	bool            readd  = false;
 
-	void handle_event(unsigned long, uintptr) override {
+	void handle_event(unsigned long curtime, uintptr udata) override {
 		++runs;
 		queue->remove(victim);
+		// Stops after a few runs, so that a regression fails instead of hanging.
+		if (readd && runs < 5) {
+			queue->add(curtime + 100, this, udata);
+		}
 	}
 };
 
@@ -71,9 +77,34 @@ namespace {
 			++runs;
 		}
 	};
+
+	// Runs the avatar while paused, with a handler that re-adds it each time.
+	bool paused_readd_runs_once() {
+		Time_queue queue;
+		Main_actor avatar;
+		avatar.queue                        = &queue;
+		avatar.readd                        = true;
+		Game_window::get_instance()->avatar = &avatar;
+
+		queue.add(10, &avatar);
+		queue.pause(100);
+		stub_ticks = 1100;    // Paused far longer than the 100 ms step delay.
+		queue.activate(1100);
+		const int first = avatar.runs;
+		queue.activate(1100);
+
+		if (first != 1 || avatar.runs != 2 || !avatar.in_queue()) {
+			std::cerr << "tqueue paused re-add test failed: runs " << first << ", then " << avatar.runs << "\n";
+			return false;
+		}
+		return true;
+	}
 }    // namespace
 
 int main() {
+	if (!paused_readd_runs_once()) {
+		return 1;
+	}
 	Time_queue queue;
 	Main_actor avatar;
 	Counter    follower;

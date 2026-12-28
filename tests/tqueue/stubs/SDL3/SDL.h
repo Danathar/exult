@@ -4,8 +4,11 @@
 
 #include <cstdint>
 
+// Set by the test to say how long the queue has been paused.
+inline std::uint64_t stub_ticks = 0;
+
 inline std::uint64_t SDL_GetTicks() {
-	return 0;
+	return stub_ticks;
 }
 
 #endif

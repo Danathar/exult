@@ -17,7 +17,8 @@ repository root. The SDL-based GPU tests in `imagewin/tests/run_gpu_tests.sh` ar
 run here.
 `tests/tqueue/test_tqueue_mapedit.cc` is another separate binary: it compiles `tqueue.cc`
 against stand-ins for `Cheat`, `Game_window`, `Main_actor` and SDL, and checks map edit mode
-when an event handler removes a queued entry.
+when an event handler removes a queued entry, and that the avatar runs once per call when
+it is re-added already due while paused.
 
 ```sh
 tests/run-unit-tests.sh                 # g++
