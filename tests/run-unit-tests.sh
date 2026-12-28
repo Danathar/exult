@@ -117,6 +117,23 @@ run_scalefx() {
 
 run_scalefx "$build"
 
+# The time queue test compiles tqueue.cc against stand-ins for the engine
+# classes and SDL it uses (tests/tqueue). It is a separate binary for that, and
+# without -MMD, so the mutation check does not take the engine headers it skips
+# as covered by the unit build.
+# run_tqueue DIR [FLAG...]: build the time queue test into DIR with FLAG... and run it.
+run_tqueue() {
+	local dir=$1
+	shift
+	echo "== Time queue map edit test =="
+	mkdir -p "$dir"
+	"$cxx" "${scalefx_flags[@]}" "$@" -I"$root/tests/tqueue/stubs" "${includes[@]}" "$root/tests/tqueue/test_tqueue_mapedit.cc" \
+		-o "$dir/test-tqueue"
+	"$dir/test-tqueue"
+}
+
+run_tqueue "$build"
+
 if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	echo "== Second pass: AddressSanitizer and UndefinedBehaviorSanitizer =="
 	# Leaks are not checked yet: the leak count is not known. abort_on_error and
@@ -126,4 +143,5 @@ if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	sanitize_flags=(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 	build_and_run "$build-asan" "${sanitize_flags[@]}"
 	run_scalefx "$build-asan" "${sanitize_flags[@]}"
+	run_tqueue "$build-asan" "${sanitize_flags[@]}"
 fi

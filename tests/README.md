@@ -15,6 +15,9 @@ After the unit tests it builds `imagewin/tests/test_scalefx.cc` (the ScaleFX sca
 compared against the fixtures next to it) as a separate binary and runs it from the
 repository root. The SDL-based GPU tests in `imagewin/tests/run_gpu_tests.sh` are not
 run here.
+`tests/tqueue/test_tqueue_mapedit.cc` is another separate binary: it compiles `tqueue.cc`
+against stand-ins for `Cheat`, `Game_window`, `Main_actor` and SDL, and checks map edit mode
+when an event handler removes a queued entry.
 
 ```sh
 tests/run-unit-tests.sh                 # g++
