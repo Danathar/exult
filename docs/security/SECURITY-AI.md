@@ -89,7 +89,8 @@ layer assumes the one inside it can fail.
    A write after a group (`{ make -n; } >file`) counts for the commands in it.
    A git command that runs only after the line has left the checkout is refused
    even when it is written before the `cd`: in a function called later, a trap
-   action, or a loop's next pass. Text given to `source /dev/stdin` is read as
+   action, or a loop's next pass. One inside `$(...)` after the `cd` is refused
+   as it is outside one. Text given to `source /dev/stdin` is read as
    commands, as text given to a shell is.
    It is a backstop for honest mistakes, not a sandbox: it does not stop
    deliberate obfuscation (built strings, scripts written to disk, aliases),

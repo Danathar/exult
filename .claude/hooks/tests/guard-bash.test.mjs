@@ -2087,3 +2087,57 @@ for (const command of runsLaterAllowed) {
         assert.equal(r.status, 0, r.stderr);
     });
 }
+
+// A substitution runs after the commands before it on the line, so a git in it
+// runs where a cd among them leads (#680).
+const substitutionAfterCdRefused = [
+    'cd /tmp && echo "$(git diff -- a .env)"',
+    'cd /tmp; x=$(git diff -- a .env)',
+    'cd /tmp; echo `git diff -- a .env`',
+    'cd /tmp; cat <(git diff -- a .env)',
+    'if cd /tmp; then x=$(git status); fi',
+    'cd /tmp; echo "$(echo "$(git status)")"',
+    // a first substitution that passes does not end the check
+    'cd /tmp; x=$(date); y=$(git status)',
+    // the same text before and after the cd
+    'x=$(git status); cd /tmp; y=$(git status)',
+    // a cd of its own does not hide the one before it
+    'cd /tmp; x=$(git status; cd /tmp)',
+    'f() { git status; }; cd /tmp; x=$(f)',
+];
+for (const command of substitutionAfterCdRefused) {
+    test(`refuses git in a substitution after leaving the checkout: ${command}`, () => {
+        const r = run(command);
+        assert.equal(r.status, 2, `expected block, got exit ${r.status}`);
+        assert.match(r.stderr, LEFT);
+    });
+}
+
+const substitutionAfterCdAllowed = [
+    'cd tests && echo "$(git diff -- a b)"',
+    'cd /tmp && echo "$(date)"',
+    // the substitution runs before the cd
+    'x=$(git rev-parse HEAD); cd /tmp',
+    'cd "$(git rev-parse --show-toplevel)"',
+    // the reader lists this substitution twice
+    '(( n = 1 << 2 )); cd "$(git rev-parse --show-toplevel)"',
+    // a cd in the text of a heredoc is no command
+    'cat <<EOF\ncd /tmp\n$(git log -1)\nEOF',
+];
+for (const command of substitutionAfterCdAllowed) {
+    test(`allows a neighbour of git in a substitution after a cd: ${command}`, () => {
+        const r = run(command);
+        assert.equal(r.status, 0, r.stderr);
+    });
+}
+
+// Reading every level twice would double the work per level and run out of the
+// time budget.
+test('substitutions nested deep, each beside a cd out of the checkout, are read within the time budget', () => {
+    for (const level of [(inner) => `x=$(${inner}); cd /tmp`, (inner) => `cd /tmp; x=$(${inner})`]) {
+        let command = 'date';
+        for (let depth = 1; depth <= 30; depth++) command = level(command);
+        const r = run(command);
+        assert.equal(r.status, 0, r.stderr);
+    }
+});

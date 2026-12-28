@@ -97,7 +97,8 @@
 //     a bare `cd`, `cd -`, `cd ..`, `pushd`, `popd`, a name the shell expands,
 //     a symlink out of the tree): outside it `git diff -- a b` compares two
 //     plain files and prints them. `cd tests` and `cd "$CLAUDE_PROJECT_DIR"`
-//     stay inside and are fine. git's own `git -C DIR` (each one, chained)
+//     stay inside and are fine. A git inside a substitution after the change
+//     (`cd /tmp; x=$(git diff -- a b)`) counts too. git's own `git -C DIR` (each one, chained)
 //     and `env -C DIR` / `env --chdir=DIR` are read the same way: git is
 //     refused unless DIR stays inside (`git -C tests`); `env -C /tmp ls` runs.
 //     After an earlier command of the same line (`ln -s / t; git -C t diff`,
@@ -2904,6 +2905,15 @@ function changesBefore(prefix) {
     });
 }
 
+// Stands where a substitution opens, to tell the command it is part of from those before it.
+const SUBSTITUTION_HERE = '\uE132';
+
+// The complete commands of `prefix`, the line up to a substitution. The command
+// the substitution is part of (`cd` in `cd "$(git rev-parse --show-toplevel)"`)
+// runs after it and is left out.
+const commandsBefore = (prefix) =>
+    tokenize(prefix + SUBSTITUTION_HERE).filter((words) => !words.some((w) => w.includes(SUBSTITUTION_HERE)));
+
 const LOOPS = new Set(['for', 'select', 'while', 'until']);
 
 /** True for the segment a loop starts with, also after `do`, `then`, `{` and the like. */
@@ -2991,12 +3001,34 @@ export function checkCommand(command, state = {}) {
     try {
         const r = checkLine(segments, state);
         if (r) return r;
+        // For a second reading, from the directory the line started in.
+        const later = () => Object.assign(Object.create(state), { cwd, root, leftCheckout, changed: changedBefore, rereading: true });
+        // The line left the checkout. The substitutions were read before its cd
+        // was followed, so each one that stands after it is read once more from
+        // where the commands before it lead (`cd /tmp; x=$(git diff -- a .env)`).
+        if (state.leftCheckout && !leftCheckout) {
+            let next = 0;
+            for (const sub of substitutions) {
+                let start = substitutionStart(command, sub, next);
+                // A line with `(( 1 << 2 ))` is walked twice, which lists each substitution twice.
+                if (start === command.length) start = substitutionStart(command, sub, 0);
+                next = start + 1;
+                const before = commandsBefore(command.slice(0, start));
+                // Read only for the directory: what these commands are refused for was checked above.
+                const ahead = Object.assign(later(), { knownSegments: before, exportedEnv: { ...state.exportedEnv } });
+                checkLine(before, ahead);
+                if (ahead.leftCheckout) {
+                    const there = { cwd: ahead.cwd, changed: ahead.changed, leftCheckout: ahead.leftCheckout };
+                    const again = checkCommand(sub, Object.assign(later(), there));
+                    if (again) return again;
+                }
+            }
+        }
         if (state.rereading || exports() === exportsBefore) return null;
         // The line exported something. A substitution was read before that, and a
         // function body, a loop body or a trap action written earlier can still
-        // run after it, so those are read once more with it, from the directory
-        // the line started in. Where each stands is not tracked.
-        const later = () => Object.assign(Object.create(state), { cwd, root, leftCheckout, changed: changedBefore, rereading: true });
+        // run after it, so those are read once more with it. Where each stands is
+        // not tracked.
         for (const sub of substitutions) {
             const again = checkCommand(sub, later());
             if (again) return again;
