@@ -819,7 +819,7 @@
 0x2F9:GOT_GAUNTLETS_OF_QUICKNESS
 0x2FA:Yurel will trade me the ball he stole from the pedestal for some cheese.
 0x2FB:Karnax gave methe Amulet of Balance, which was uncovered near their Serpent Gate.
-0x2FC:I have picked up the Silver Seed from beneath Serpent’s Fang.
+0x2FC:I have picked up the Silver Seed from beneath Serpent's Fang.
 0x2FD:Karnax witnessed you planting the Silver Seed.
 0x2FE:The cask is pulled out in Serpent's Fang basement, exposing stairs below.
 0x2FF:I have attached the rope found in the Abandoned Outpost to the well, allowing me to climb down.
@@ -828,21 +828,21 @@
 0x302:WEARING_GAUNTLETS_OF_QUICKNESS
 0x303:HOLDING_ERINONS_AXE
 0x304:EXPERIENCE_FROM_ERINONS_AXE
-0x305:Draxinar’s first riddle: How many of these mystics were liars?
-0x306:Draxinar’s second riddle: How many unseen earrings needed to insure a matched pair?
-0x307:Draxinar’s third riddle: How many creatures has Longtooth stumped with his riddles?
-0x308:Draxinar’s fourth riddle: How many pieces of cloth to make five dresses with the same pattern?
-0x309:I solved Draxinar’s first riddle.
-0x30A:I solved Draxinar’s second riddle.
-0x30B:I solved Draxinar’s third riddle.
-0x30C:I solved Draxinar’s fourth riddle.
-0x30D:Met Isstanar, the leader of Serpent’s Fang.
+0x305:Draxinar's first riddle: How many of these mystics were liars?
+0x306:Draxinar's second riddle: How many unseen earrings needed to insure a matched pair?
+0x307:Draxinar's third riddle: How many creatures has Longtooth stumped with his riddles?
+0x308:Draxinar's fourth riddle: How many pieces of cloth to make five dresses with the same pattern?
+0x309:I solved Draxinar's first riddle.
+0x30A:I solved Draxinar's second riddle.
+0x30B:I solved Draxinar's third riddle.
+0x30C:I solved Draxinar's fourth riddle.
+0x30D:Met Isstanar, the leader of Serpent's Fang.
 0x30E:Yurel gave me the purple orb he brought into the maze.
 0x30F:Met Rieya outside of the Abandoned Outpost
-0x310:Met Drusilla outside of Issik’s Maze.
-0x311:Met Solaria outside of Aram-Dol’s Lair, northeast of Serpent’s Fang.
+0x310:Met Drusilla outside of Issik's Maze.
+0x311:Met Solaria outside of Aram-Dol's Lair, northeast of Serpent's Fang.
 #0x312	not-in-usecode
-0x313:I have planted the Silver Seed and the Silver Tree stands tall. I am now fully recognized as the Champion of Balance by the people of Serpent’s Fang.
+0x313:I have planted the Silver Seed and the Silver Tree stands tall. I am now fully recognized as the Champion of Balance by the people of Serpent's Fang.
 0x314:USED_IRON_MAIDEN
 0x315:EXPERIENCE_FROM_RING_OF_REAGENTS
 #0x316	not-in-usecode

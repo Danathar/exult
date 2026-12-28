@@ -23,8 +23,9 @@ COVERAGE=1 tests/run-unit-tests.sh      # add --coverage (used by the coverage g
 SANITIZE=0 tests/run-unit-tests.sh      # plain pass only
 ```
 
-The script runs the tests twice: the plain build, then the same tests built with
-AddressSanitizer and UndefinedBehaviorSanitizer (`-fsanitize=address,undefined`,
+The script runs the tests, the ScaleFX test included, twice: the plain build, then the
+same tests built with AddressSanitizer and
+UndefinedBehaviorSanitizer (`-fsanitize=address,undefined`,
 `-fno-sanitize-recover=undefined`) in `<build dir>-asan`, so an out-of-bounds read or
 use-after-free that the plain build survives by luck fails the run. Leak checking is
 off (`detect_leaks=0`). `COVERAGE=1` and `SANITIZE=0` skip the second pass; the
