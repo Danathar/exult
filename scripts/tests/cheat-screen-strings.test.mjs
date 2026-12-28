@@ -20,3 +20,9 @@ test('the South label uses the number of the South message', () => {
     const [, id] = read('cheat_screen_strings.h').match(/String<0x([0-9A-F]+)>\s+South;/);
     assert.deepEqual(entries(`0x${id}`), [`0x${id}:South`]);
 });
+
+test('the Schedules label and the flag commands come from the messages', () => {
+    const [, id] = read('cheat_screen_strings.h').match(/String<0x([0-9A-F]+)>\s+Schedules;/);
+    assert.deepEqual(entries(`0x${id}`), [`0x${id}:Schedules:`]);
+    assert.doesNotMatch(read('cheat_screen_actors.cc'), /"(Schedules:| Change Flag|Scroll Flags)"/);
+});
