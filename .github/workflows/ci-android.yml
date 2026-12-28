@@ -2,6 +2,8 @@ name: ci-android
 
 on:
   push:
+    branches: [master]
+    tags: ['**']
     paths:
       - "**"
       - "!docs/**"
@@ -52,6 +54,10 @@ on:
       - "!.github/workflows/*"
       - ".github/workflows/ci-android.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
   ci-android:

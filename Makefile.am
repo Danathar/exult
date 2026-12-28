@@ -31,6 +31,7 @@ endif
 EXULTSOURCES =	\
 	actions.cc	\
 	actions.h	\
+	actor_save_limits.h	\
 	actorio.cc	\
 	actors.cc	\
 	actors.h	\
@@ -114,7 +115,9 @@ EXULTSOURCES =	\
 	shapeid.h	\
 	singles.h	\
 	headers/saveinfo_checks.h	\
+	headers/schedule_table.h	\
 	headers/span.h	\
+	headers/walk_keys.h	\
 	headers/weather_save.h	\
 	touchui.cc	\
 	touchui.h	\

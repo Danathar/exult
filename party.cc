@@ -195,7 +195,7 @@ void Party_manager::link_party() {
 	gwin->get_main_actor()->set_flag(Obj_flags::in_party);
 	// You own your own stuff.
 	gwin->get_main_actor()->set_flag_recursively(Obj_flags::okay_to_take);
-	const size_t tmp_party_count = party_count;
+	const size_t tmp_party_count = std::min(party_count, party.size());
 	party_count = dead_party_count = 0;
 	// Now process them.
 	for (size_t i = 0; i < tmp_party_count; i++) {

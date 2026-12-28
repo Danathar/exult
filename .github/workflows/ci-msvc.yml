@@ -8,6 +8,8 @@ name: ci-msvc
 on:
   workflow_dispatch:
   push:
+    branches: [master]
+    tags: ['**']
     paths:
       - "**"
       - "!android/**"
@@ -93,6 +95,10 @@ env:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
   ci-msvc:

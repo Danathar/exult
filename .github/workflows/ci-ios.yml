@@ -2,6 +2,8 @@ name: ci-ios
 
 on:
   push:
+    branches: [master]
+    tags: ['**']
     paths:
       - "**"
       - "!android/**"
@@ -54,6 +56,10 @@ on:
       - ".github/workflows/ci-ios.yml"
       - ".github/workflows/notify.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
   ci-ios:
