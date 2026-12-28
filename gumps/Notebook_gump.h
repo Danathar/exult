@@ -95,15 +95,7 @@ public:
 	void         paint() override;    // Paint it and its contents.
 	bool         handle_kbd_event(void* ev) override;
 	static void  add_gflag_text(int gflag, const std::string& text);
-
-	static void add_gflag_text(int gflag) {
-		if (!initialized_auto_text) {
-			read_auto_text();
-		}
-		if (gflag < static_cast<int>(auto_text.size()) && !auto_text[gflag].empty()) {
-			add_gflag_text(gflag, auto_text[gflag]);
-		}
-	}
+	static void  add_gflag_text(int gflag);
 
 	bool is_draggable() const override {
 		return false;
@@ -113,8 +105,16 @@ public:
 	static void add_new_with_line_breaks(const std::string& text, int gflag);
 	std::string get_next_line(const std::string& text);
 	static void initialize();
-	static void write();    // Write it out to gamedat.
-	static void read();     // Read it in.
+	static void write();             // Write it out to gamedat.
+	static void read();              // Read it in.
+	static void load_auto_text();    // Read the auto-text from the configured source.
+
+	// The language or the fonts changed: read the auto-text again before its next use.
+	static void mark_auto_text_stale() {
+		initialized_auto_text = false;
+	}
+
+private:
 	static void read_auto_text();
 	static void read_auto_text_file(const char* filename);
 };

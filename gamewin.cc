@@ -2914,22 +2914,7 @@ void Game_window::setup_game(bool map_editing) {
 
 	Notebook_gump::initialize();    // Read in journal.
 
-	// read autonotes
-	std::string d;
-	std::string autonotesfilename;
-	d = "config/disk/game/" + Game::get_gametitle() + "/autonotes";
-	config->value(d.c_str(), autonotesfilename, "(default)");
-	if (autonotesfilename == "(default)") {
-		config->set(d.c_str(), autonotesfilename, true);
-		Notebook_gump::read_auto_text();
-	} else {
-		try {
-			Notebook_gump::read_auto_text_file(autonotesfilename.c_str());
-		} catch (file_open_exception&) {
-			cerr << "Autonotes file '" << autonotesfilename << "' not found, falling back to default autonotes." << endl;
-			Notebook_gump::read_auto_text();
-		}
-	}
+	Notebook_gump::load_auto_text();    // Read autonotes.
 
 	usecode->read();    // Read the usecode flags
 	cycle_load_palette();

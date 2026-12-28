@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "U7file.h"
 #include "actors.h"
 #include "cheat.h"
+#include "exceptions.h"
 #include "exult.h"
 #include "exult_flx.h"
 #include "fnames.h"
@@ -40,6 +41,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "saveinfo_checks.h"
 #include "touchui.h"
 
+using std::cerr;
 using std::cout;
 using std::endl;
 using std::ifstream;
@@ -864,6 +866,22 @@ void Notebook_gump::add_gflag_text(int gflag, const string& text) {
 }
 
 /*
+ *  The same, with the text that the auto-text has for the flag.
+ */
+
+void Notebook_gump::add_gflag_text(int gflag) {
+	if (!gwin->get_allow_autonotes()) {
+		return;
+	}
+	if (!initialized_auto_text) {
+		load_auto_text();
+	}
+	if (gflag < static_cast<int>(auto_text.size()) && !auto_text[gflag].empty()) {
+		add_gflag_text(gflag, auto_text[gflag]);
+	}
+}
+
+/*
  *  Add a new note with proper line breaking. Reuses One_note's line breaking
  * logic.
  */
@@ -956,8 +974,26 @@ void Notebook_gump::read() {
 }
 
 /*
- *  Read in text to be inserted automatically when global flags are set.
+ *  Read in text to be inserted automatically when global flags are set. It
+ *  comes from the player's own file if the configuration names one.
  */
+
+void Notebook_gump::load_auto_text() {
+	const string key = "config/disk/game/" + Game::get_gametitle() + "/autonotes";
+	string       filename;
+	config->value(key, filename, "(default)");
+	if (filename == "(default)") {
+		config->set(key, filename, true);
+		read_auto_text();
+	} else {
+		try {
+			read_auto_text_file(filename.c_str());
+		} catch (file_open_exception&) {
+			cerr << "Autonotes file '" << filename << "' not found, falling back to default autonotes." << endl;
+			read_auto_text();
+		}
+	}
+}
 
 // read in from external file
 void Notebook_gump::read_auto_text_file(const char* filename) {
