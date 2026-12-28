@@ -2367,6 +2367,48 @@ function checkFunctionCall(name, words, inlineEnv, state) {
     return null;
 }
 
+/**
+ * The bodies of the function `name`, each as the segments from its `{` to the
+ * matching `}`. The reader drops parentheses, so where a `f() ( ... )` body ends
+ * is not known: with no brace body, everything from the name on is taken.
+ */
+function functionBodies(name, segments) {
+    const named = (words) => words.at(-1) === name || words[words.indexOf('function') + 1] === name;
+    const bodies = [];
+    for (const [at, words] of segments.entries()) {
+        if (!named(words)) continue;
+        // `function f { CMD` is one segment; `f() {` ends one at the parenthesis.
+        const start = words.includes('{') ? at : at + 1;
+        if (segments[start]?.includes('{')) {
+            let end = start;
+            let depth = 0;
+            do {
+                depth += segments[end].filter((w) => w === '{').length;
+                if (segments[end][0] === '}') depth--;
+                end++;
+            } while (depth > 0 && end < segments.length);
+            bodies.push(segments.slice(start, end));
+        }
+    }
+    return bodies.length ? bodies : [segments.slice(Math.max(0, segments.findIndex(named)))];
+}
+
+/**
+ * A call of a function once the line has left the checkout: its body was read
+ * where it is written, but runs here (`f() { git diff -- a .env; }; cd /tmp; f`).
+ * One call reads each function once, however often the bodies call each other.
+ */
+function checkCallOutside(name, state) {
+    const readBodies = state.readBodies ?? new Set();
+    if (readBodies.has(name)) return null;
+    readBodies.add(name);
+    for (const body of functionBodies(name, state.knownSegments)) {
+        const refusal = checkLine(body, Object.assign(Object.create(state), { readBodies }));
+        if (refusal) return refusal;
+    }
+    return null;
+}
+
 /** The refusal for what the shell's environment would do to the pre-approved command `name`, or null. */
 function approvedEnvRefusal(name, state, env) {
     // PATH picks which program a checker's name runs. checkGit() refuses it for
@@ -2387,6 +2429,32 @@ function approvedEnvRefusal(name, state, env) {
     );
 }
 
+// Standard input by a file name (`source /dev/stdin <<< 'git status'`).
+const STDIN_FILES = new Set(['/dev/stdin', '/proc/self/fd/0']);
+
+/**
+ * The refusal for the program `cmd` (a shell, or `source`) reads from its
+ * standard input, as far as the line spells it out, or null. `inner` gives the
+ * state each text is read in.
+ */
+function checkStdinProgram(cmd, { pipedFrom, hereString, heredocBody }, inner) {
+    const feeders = [];
+    for (let p = pipedFrom; p; p = p.pipedFrom) feeders.push(p);
+    const download = feeders.find((f) => NET_CLIENTS.has(basename(f[0] ?? '')));
+    if (download !== undefined) {
+        return block(`Blocked: piping \`${basename(download[0])}\` into \`${cmd}\` runs downloaded code that nobody reviewed.`);
+    }
+    // A heredoc or here-string fed to a shell is a script it runs.
+    // The same holds for text piped in (`cat <<'EOF' | bash`).
+    // A literal `echo`/`printf` payload piped in is a script too.
+    for (const text of [heredocBody, hereString, ...feeders.flatMap((f) => [f.heredocBody, f.hereString, ...literalPayloads(f)])]) {
+        if (text === undefined) continue;
+        const r = checkCommand(text, inner());
+        if (r) return r;
+    }
+    return null;
+}
+
 function checkSegment(words, state) {
     spend();
     const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
@@ -2396,8 +2464,9 @@ function checkSegment(words, state) {
     const inlineEnv = {};
     // Nested analysis (`bash -c '...'`, `eval`) sees this segment's state, but
     // anything it changes stays inside it, as in a real subshell. The variables
-    // in front of this command are in its environment.
-    const nested = () => Object.assign(Object.create(state), { prefixEnv: { ...state.prefixEnv, ...inlineEnv } });
+    // in front of this command are in its environment. A trap of this shell does
+    // not run in the nested one.
+    const nested = () => Object.assign(Object.create(state), { prefixEnv: { ...state.prefixEnv, ...inlineEnv }, traps: [] });
     // Set once the segment runs through xargs: xargs appends words it reads at
     // run time, so no argument check below sees the real command line.
     let xargsFed = false;
@@ -2556,6 +2625,12 @@ function checkSegment(words, state) {
                 `${cmd} command line the allow rules pre-approve. Write the ${cmd} command out in full instead.`
         );
     }
+    if (state.leftCheckout && state.functions?.has(cmd)) {
+        const refusal = checkCallOutside(cmd, state);
+        if (refusal) return refusal;
+    }
+    // Kept for checkLine(): the action runs at exit or on a signal, wherever the shell is by then.
+    if (cmd === 'trap') state.traps = [...(state.traps ?? []), (args[0] === '--' ? args[1] : args[0]) ?? ''];
     const env = { ...state.exportedEnv, ...state.prefixEnv, ...inlineEnv };
     // A command the allow rules pre-approve: its redirections, and the files a checker reads.
     const approved = approvedCommand(cmd, args);
@@ -2703,9 +2778,12 @@ function checkSegment(words, state) {
     if (DELETERS.has(cmd)) return checkDelete(cmd, args) ?? (cmd === 'find' ? checkFindExec(args, nested()) : null);
     if (OVERWRITERS.has(cmd)) return checkOverwrite(cmd, args);
     if (cmd === 'source' || cmd === '.') {
-        return args.some((a) => a.startsWith('/dev/fd/'))
-            ? block('Blocked: sourcing a process substitution (`source <(curl ...)`) runs code this hook cannot inspect.')
-            : null;
+        if (args.some((a) => a.startsWith('/dev/fd/'))) {
+            return block('Blocked: sourcing a process substitution (`source <(curl ...)`) runs code this hook cannot inspect.');
+        }
+        if (!args.some((a) => STDIN_FILES.has(a))) return null;
+        // As with eval, the text runs in this shell and what it changes stays.
+        return withPrefixEnv(inlineEnv, state, () => checkStdinProgram(cmd, words, () => state));
     }
     if (SHELLS.has(cmd)) {
         // `bash -a -c '...'` exports what the string assigns, in that shell only.
@@ -2757,23 +2835,8 @@ function checkSegment(words, state) {
         if (!syntaxOnly && operand?.startsWith('/dev/fd/')) {
             return block(`Blocked: running a process substitution as a script (\`${cmd} <(curl ...)\`) runs code this hook cannot inspect.`);
         }
-        // No script operand, or -s: the shell reads its program from stdin.
-        if (!syntaxOnly && stdin) {
-            const feeders = [];
-            for (let p = pipedFrom; p; p = p.pipedFrom) feeders.push(p);
-            const download = feeders.find((f) => NET_CLIENTS.has(basename(f[0] ?? '')));
-            if (download !== undefined) {
-                return block(`Blocked: piping \`${basename(download[0])}\` into \`${cmd}\` runs downloaded code that nobody reviewed.`);
-            }
-            // A heredoc or here-string fed to a shell is a script it runs.
-            // The same holds for text piped in (`cat <<'EOF' | bash`).
-            // A literal `echo`/`printf` payload piped in is a script too.
-            for (const text of [heredocBody, hereString, ...feeders.flatMap((f) => [f.heredocBody, f.hereString, ...literalPayloads(f)])]) {
-                if (text === undefined) continue;
-                const r = checkCommand(text, nested());
-                if (r) return r;
-            }
-        }
+        // No script operand, -s, or stdin by its file name: the shell reads its program from stdin.
+        if (!syntaxOnly && (stdin || STDIN_FILES.has(operand))) return checkStdinProgram(cmd, words, nested);
         return null;
     }
     if (cmd === 'eval') {
@@ -2841,9 +2904,21 @@ function changesBefore(prefix) {
     });
 }
 
-/** Check the segments of a line in order, following the directory changes between them. */
+const LOOPS = new Set(['for', 'select', 'while', 'until']);
+
+/** True for the segment a loop starts with, also after `do`, `then`, `{` and the like. */
+const startsLoop = (words) => LOOPS.has(words.find((w) => LOOPS.has(w) || !KEYWORDS.has(w)));
+
+/**
+ * Check the segments of a line in order, following the directory changes between
+ * them. Once one leaves the checkout, what still runs after it is read again from
+ * there: a loop it stands in (the next pass) and the actions of traps set so far.
+ */
 function checkLine(segments, state) {
-    for (const words of segments) {
+    const leftBefore = state.leftCheckout;
+    const loops = [];
+    for (const [at, words] of segments.entries()) {
+        if (startsLoop(words)) loops.push({ start: at, left: state.leftCheckout });
         const r = checkSegment(words, state);
         if (r) return r;
         // Any other way the shell may change directory (`eval cd DIR`, `{cd,} DIR`,
@@ -2859,6 +2934,16 @@ function checkLine(segments, state) {
         if (words.length && !followedCd.has(words) && !(words[0] === 'git' && TREE_READING_GIT.has(words[1]))) {
             state.changed = true;
         }
+        if (words[0] === 'done') {
+            // A loop whose start was not recognized (`time for ...`) is read from the start of the line.
+            const { start, left } = loops.pop() ?? { start: 0, left: leftBefore };
+            const again = state.leftCheckout && !left ? checkLine(segments.slice(start, at + 1), Object.create(state)) : null;
+            if (again) return again;
+        }
+    }
+    for (const action of (state.leftCheckout && state.traps) || []) {
+        const refusal = checkCommand(action, Object.assign(Object.create(state), { traps: [] }));
+        if (refusal) return refusal;
     }
     return null;
 }
