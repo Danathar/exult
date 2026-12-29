@@ -233,8 +233,8 @@ void Party_manager::link_party() {
 }
 
 /*
- *  For each party member, this array has the party ID's (or -1) of the
- *  two member's followers, arrayed as follows:
+ *  For each member able to walk, this array has the indices within 'valid'
+ *  (or -1) of the two member's followers, arrayed as follows:
  *          A
  *             0 1
  *            2 3 4
@@ -304,14 +304,12 @@ void Party_manager::get_followers(int dir    // Direction (0-7) Avatar just step
 
 void Party_manager::move_followers(
 		Actor* npc,       // Party member who just stepped.
-		int    vindex,    // Index within 'valid'.
+		int    vindex,    // Index within 'valid' (-1 if Avatar).
 		int    dir        // Direction (0-7) he stepped in.
 ) const {
-	ignore_unused_variable_warning(vindex);
-	const int        id   = npc->get_party_id();    // (-1 if Avatar).
 	const Tile_coord pos  = npc->get_tile();
-	const int        lnum = followers[1 + id][0];
-	const int        rnum = followers[1 + id][1];
+	const int        lnum = followers[1 + vindex][0];
+	const int        rnum = followers[1 + vindex][1];
 	if (lnum == -1 && rnum == -1) {
 		return;    // Nothing to do.
 	}
