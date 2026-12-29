@@ -432,7 +432,7 @@ Empty
 Duplicate
  Duplicates a chunk to the bottom of the chunk list. Drag the duplicate chunk onto the map to edit it.
 * Delete
- Deletes that chunk. Be very careful with this option.
+ Deletes that chunk. This fails if a chunk on any loaded map still uses it. Be very careful with this option.
 
 
 
