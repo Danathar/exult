@@ -28,6 +28,13 @@ on:
       - "!.gitignore"
       - "!.gitattributes"
       - "!.github/workflows/*"
+      - "!.claude/**"
+      - "!.cursor/**"
+      - "!.github/**"
+      - "!policies/**"
+      - "!scripts/**"
+      - "!tests/**"
+      - "!risk-config.json"
       - ".github/workflows/ci-linux.yml"
   pull_request:
     paths:
@@ -54,6 +61,13 @@ on:
       - "!.gitignore"
       - "!.gitattributes"
       - "!.github/workflows/*"
+      - "!.claude/**"
+      - "!.cursor/**"
+      - "!.github/**"
+      - "!policies/**"
+      - "!scripts/**"
+      - "!tests/**"
+      - "!risk-config.json"
       - ".github/workflows/ci-linux.yml"
   workflow_dispatch:
 

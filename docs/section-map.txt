@@ -36,6 +36,8 @@
   prose: unchecked: the --repo Danathar/exult rule, which policies/repo-target.json enforces on commands but nothing holds this text to
 ## What Exult is
   prose: unchecked: table of source directories
+## Only Linux is built (owner decision, 2026-12-29)
+  prose: unchecked: the owner's decision; scripts/tests/workflow-paths.test.mjs holds the skipped paths but does not read this text
 ## Build
   prose: unchecked: a configure line said to be a subset of ci-linux.yml
 ## Tests
@@ -238,6 +240,8 @@
   prose: narrative: stop and ask
 
 [docs/strategy.md]
+## Decision on 2026-12-29: build only for Linux
+  prose: narrative: a dated record of the owner's decision
 ## Why this fork exists
   prose: narrative: purpose of the fork
 ## What it will not do

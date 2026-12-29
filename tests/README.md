@@ -136,5 +136,6 @@ parallel and `--budget-minutes` stops starting new ones after a time limit.
 
 `.github/workflows/ci.yml` (`CI`) runs `Unit tests (gcc)`, `Unit tests (clang)`,
 `E2E (tools)` and `Out-of-tree build (read-only source)` in Debian 13 containers
-on every pull request and push to `master`. The upstream `ci-*.yml` workflows
-still perform the full platform builds.
+on every pull request and push to `master`. The upstream `ci-linux.yml`
+workflow still performs the full Linux build; the other platform builds are
+switched off (see [AGENTS.md](../AGENTS.md)).

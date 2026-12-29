@@ -60,6 +60,20 @@ Main source layout (engine sources live in the repository root):
 | `android/`, `ios/`, `macosx/`, `win32/`, `msvcstuff/`, `desktop/` | Platform packaging and project files |
 | `configure.ac`, `Makefile.am`, `*.mk`, `Makefile.common`, `Makefile.mingw` | Build system |
 
+## Only Linux is built (owner decision, 2026-12-29)
+
+The owner uses only the Linux version. `ci-windows`, `ci-msvc`, `ci-macos`,
+`ci-ios`, `ci-android`, `ci-freebsd` and `ci-omnios` are switched off
+(`disabled_manually`) on purpose and for good; `ci-linux`, `CI` and CodeQL stay
+on. The owner accepts that a change can break another platform without a check
+noticing. A switched-off platform build is not a finding: do not file it, and do
+not turn one back on. Their workflow files come from upstream and stay in place.
+This replaces the decision on #599 (see #697).
+
+`ci-linux` and CodeQL also skip changes that touch only `.claude/`, `.cursor/`,
+`.github/` (except the workflow's own file), `policies/`, `scripts/`, the
+top-level `tests/` or `risk-config.json`.
+
 ## Build
 
 Linux, from the repository root. This is a subset of what
@@ -81,9 +95,9 @@ make -j"$(nproc)"
 - `--enable-compiler` builds `ucc` (`tools/compiler`), needed for usecode.
 - Generated files (`configure`, `Makefile.in`, `uclex.cc`, `ucparse.cc`, ...)
   are in `.gitignore`; never commit them.
-- Other platforms are built by the other `ci-*.yml` workflows; you usually
-  cannot reproduce them locally, so keep changes portable (no new
-  Linux-only headers or APIs in shared code).
+- Other platforms are not built (see "Only Linux is built" above). Upstream
+  still builds them, so keep changes portable (no new Linux-only headers or
+  APIs in shared code).
 
 ## Tests
 

@@ -15,7 +15,8 @@ under "Where to look".
 |---|---|---|---|
 | CI | `.github/workflows/ci.yml` (workflow `CI`), jobs `Unit tests (gcc)`, `Unit tests (clang)`, `E2E (tools)`, `Out-of-tree build (read-only source)` (tests PR) | unit tests built with gcc and clang (`tests/run-unit-tests.sh`), end-to-end checks of the tools (`tests/e2e/run.sh`), and a build from a read-only source tree (`tests/out-of-tree-build.sh`), so every generated file lands in the build tree. Runs on every PR and push to `master` | yes, required checks, except `Out-of-tree build (read-only source)` |
 | Coverage gate | `.github/workflows/coverage-gate.yml`, job `Coverage gate` (tests PR) | test coverage has not dropped below the recorded floor | yes, required check |
-| upstream platform matrix | upstream `ci-linux.yml`, `ci-macos.yml`, `ci-windows.yml`, `ci-msvc.yml`, `ci-android.yml`, `ci-ios.yml`, `ci-freebsd.yml`, `ci-omnios.yml` | the engine still builds on each platform. They are path-filtered: they skip docs-only and `*.md` changes, so a docs PR shows none of them | not required (path-filtered, see [branch-protection.md](branch-protection.md)); treat a red one as a blocker |
+| upstream Linux build | upstream `ci-linux.yml` | the whole engine and tools build on Linux with gcc and clang, and the scaler conformance tests pass. Path-filtered: it skips docs-only changes and changes that touch only agent and repository tooling (see [AGENTS.md](../AGENTS.md)) | not required (path-filtered, see [branch-protection.md](branch-protection.md)); treat a red one as a blocker |
+| other platform builds (switched off) | upstream `ci-macos.yml`, `ci-windows.yml`, `ci-msvc.yml`, `ci-android.yml`, `ci-ios.yml`, `ci-freebsd.yml`, `ci-omnios.yml` | nothing: the owner switched them off for good on 2026-12-29 because only Linux is used (see [AGENTS.md](../AGENTS.md)). This is not a gap to report | no |
 | format-check | `.github/workflows/format-check.yml` | clang-format 19 diff on every PR; `continue-on-error`, so informational only | no |
 | agent-tooling | `.github/workflows/agent-tooling.yml`, job `agent-tooling` (agent-safety PR) | `node --test` of the command-gate hook tests and of `scripts/tests/*.test.mjs` | yes, required check |
 | policy-check | `.github/workflows/policy-check.yml`, job `policy-check`, `scripts/check-policies.mjs`, `policies/` (agent-safety PR) | machine-checkable repo policies (workflow permissions, `--repo` on documented `gh` writes, and so on) | yes, required check |
@@ -23,7 +24,7 @@ under "Where to look".
 | agent PR signature | `.github/workflows/agent-signature.yml` (workflow `Agent PR signature`), job `signature`, `scripts/check-pr-signature.mjs` | on a PR opened by the Hive App or from an `ai-fix/` branch (opened, edited, reopened, new commits): the description has the `-- hive: agent=...` line (the older `— hive:` spelling also counts) and the `Closes`/`Fixes`/`Resolves`/`Refs #N` link to an issue in this repository that the agent audit requires (a link to another repository does not count), checked with the audit's own tests while the description can still be edited; other PRs get a skipped job. This repository's own `ai-fix.yml` opens `claude/ai-fix-<n>` branches, which the agent audit does not hold to the signature rule, so the check skips them | yes, required check (skipped, and so passing, on other PRs) |
 | PR metrics | `.github/workflows/pr-metrics.yml`, [metrics.md](metrics.md), [metrics/](metrics/README.md) | acceptance rate and time to merge by author class | no, report only |
 | auto-QA, agent audit, nightly compliance | `.github/workflows/auto-qa.yml`, `agent-audit.yml`, `nightly-compliance.yml` (automation PR) | scheduled hygiene reports; read each file's header | no |
-| CodeQL | upstream `codeql.yml` (workflow `CodeQL`) | CodeQL security and quality analysis of the C++ build, on pull requests and pushes to `master` that pass its path filter, and weekly | no |
+| CodeQL | upstream `codeql.yml` (workflow `CodeQL`) | CodeQL security and quality analysis of the C++ build, on pull requests and pushes to `master` that pass its path filter (the same exclusions as `ci-linux.yml`), and weekly | no |
 | upstream-only | `coverity-scan.yml`, `snapshots*.yml` | do not run in this fork: the Coverity job is skipped unless the owner is `exult`, and `snapshots.yml`, which calls the other two, is disabled | n/a |
 
 Which jobs the ruleset on `master` actually requires is read from GitHub, not
@@ -42,7 +43,7 @@ gh api repos/Danathar/exult/rulesets
   differently. Rerun once; if it passes on the same commit, note a flake.
 - **`Coverage gate`**: coverage fell. Add the missing test; lowering the floor
   needs the owner.
-- **upstream `ci-*`**: open the failing job's log. Distinguish a real compile
+- **upstream `ci-linux`**: open the failing job's log. Distinguish a real compile
   error from a dependency download failure (SDL3 or package mirrors); the
   second is a rerun, the first is a fix. See the
   [runbook](ai-ops-runbook.md#failed-ci-triage-for-c-builds).
@@ -75,9 +76,11 @@ tests/run-unit-tests.sh && tests/e2e/run.sh
   data, which cannot be in the repository, so no job plays BG or SI. Rendering,
   audio, usecode against real game scripts and savegame loading of real saves
   are checked only by the owner by hand.
-- **Path filters hide platform builds from docs PRs**, and docs-only PRs get
-  none of the upstream matrix. That is intended, but means those builds are
-  exercised only by code PRs.
+- **Only Linux is built.** A change can break another platform without a check
+  noticing; the owner accepts that.
+- **Path filters hide the Linux build and CodeQL from some PRs**: docs-only
+  changes and changes to agent and repository tooling start neither. That is
+  intended.
 - **Coverage is a floor, not a target**, and measures lines run, not behaviour.
 - **Acceptance rate needs an independent decider**; see
   [metrics.md](metrics.md#how-to-read-the-numbers). The first reading
