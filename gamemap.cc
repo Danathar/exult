@@ -50,6 +50,7 @@
 #include "objs.h"
 #include "shapeinf.h"
 #include "spellbook.h"
+#include "terrain_usage.h"
 #include "ucsched.h"
 #include "virstone.h"
 #include "weaponinf.h"
@@ -1428,14 +1429,20 @@ bool Game_map::insert_terrain(
 }
 
 /*
- *  Remove a terrain, updating the map.
+ *  Remove an unused terrain, updating the maps.
  *
- *  Output: false if unsuccessful.
+ *  Output: false if unsuccessful, or if any loaded map still uses it.
  */
 
 bool Game_map::delete_terrain(int tnum) {
 	if (tnum < 0 || static_cast<unsigned>(tnum) >= chunk_terrains->size()) {
 		return false;    // Out of bounds.
+	}
+	Game_window*             gwin = Game_window::get_instance();
+	const vector<Game_map*>& maps = gwin->get_maps();
+	// All maps share the terrains, and ExultStudio only checks the current map.
+	if (Is_terrain_used(maps, tnum)) {
+		return false;
 	}
 	const int sz = chunk_terrains->size();
 	delete (*chunk_terrains)[tnum];
@@ -1448,8 +1455,6 @@ bool Game_map::delete_terrain(int tnum) {
 	chunk_terrains->resize(sz - 1);
 	chunk_terrains_modified = true;
 	// Update terrain map.
-	Game_window*             gwin = Game_window::get_instance();
-	const vector<Game_map*>& maps = gwin->get_maps();
 	for (auto* map : maps) {
 		if (!map) {
 			continue;
