@@ -43,8 +43,8 @@ itself. The upstream `ci-*.yml`
 platform builds are **not** required (only `ci-linux` is switched on, see
 [AGENTS.md](../AGENTS.md)): they are path-filtered (they skip
 `docs/**`, `*.md` and more), and a required check that never reports would
-block every docs PR forever. They still run on code changes, and a red one
-should be treated as a blocker by whoever merges.
+block every docs PR forever. `ci-linux` still runs on game
+code changes, and a red one should be treated as a blocker by whoever merges.
 
 `bypass_actors` is empty: nobody, including the owner, can skip these rules
 without editing the ruleset.
