@@ -2893,13 +2893,14 @@ void Game_window::lose_focus() {
 void Game_window::setup_game(bool map_editing) {
 	// Map 0 always exists.
 	get_map(0)->init();
-	if (is_system_path_defined("<PATCH>")) {
-		// There is a patch dir; search for other maps.
-		for (int i = 1; i <= 0xFF; i++) {
-			char fname[128];
-			if (U7exists(Get_mapped_name(PATCH_U7MAP, i, fname))) {
-				get_map(i)->init();
-			}
+	// If there is a patch dir, search it for other maps. Also read again any
+	// map already loaded from elsewhere: clear() keeps its old terrain #'s.
+	const bool patch_exists = is_system_path_defined("<PATCH>");
+	for (int i = 1; i <= 0xFF; i++) {
+		char       fname[128];
+		const bool loaded = i < static_cast<int>(maps.size()) && maps[i] != nullptr;
+		if (loaded || (patch_exists && U7exists(Get_mapped_name(PATCH_U7MAP, i, fname)))) {
+			get_map(i)->init();
 		}
 	}
 	// Init. current 'tick'.
