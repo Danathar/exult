@@ -98,7 +98,8 @@
 //     a symlink out of the tree): outside it `git diff -- a b` compares two
 //     plain files and prints them. `cd tests` and `cd "$CLAUDE_PROJECT_DIR"`
 //     stay inside and are fine. A git inside a substitution after the change
-//     (`cd /tmp; x=$(git diff -- a b)`) counts too. git's own `git -C DIR` (each one, chained)
+//     (`cd /tmp; x=$(git diff -- a b)`) counts too, also in a function or loop
+//     body written before it. git's own `git -C DIR` (each one, chained)
 //     and `env -C DIR` / `env --chdir=DIR` are read the same way: git is
 //     refused unless DIR stays inside (`git -C tests`); `env -C /tmp ls` runs.
 //     After an earlier command of the same line (`ln -s / t; git -C t diff`,
@@ -2914,10 +2915,72 @@ const SUBSTITUTION_HERE = '\uE132';
 const commandsBefore = (prefix) =>
     tokenize(prefix + SUBSTITUTION_HERE).filter((words) => !words.some((w) => w.includes(SUBSTITUTION_HERE)));
 
+// Stands in front of each substitution, around its number, while noteSubstitutions() looks for its command.
+const SUBSTITUTION_MARK = '\uE133';
+
+/** Each substitution of `command` once, in the order they stand: where it opens, and its body. */
+function placedSubstitutions(command) {
+    const found = new Map();
+    let line = 0; // how far the walk of the line itself has come
+    walkExpanded(command, (text, i, inDouble) => {
+        const whole = text.length === command.length;
+        if (whole) line = i;
+        const tick = text[i] === '`';
+        if (!tick && !(text[i + 1] === '(' && (text[i] === '$' || (!inDouble && /[<>]/.test(text[i]))))) return undefined;
+        const close = tick ? text.indexOf('`', i + 1) : closeParen(text, i + 2) - 1;
+        const end = close < 0 ? text.length : close;
+        // A comment or a here-document body is walked as a text of its own, which stands further on in the line.
+        const base = whole ? 0 : command.indexOf(text, line);
+        if (base !== -1 && !found.has(base + i)) found.set(base + i, command.slice(base + i + (tick ? 1 : 2), base + end));
+        return end + 1;
+    });
+    return [...found].sort(([a], [b]) => a - b).map(([at, body]) => ({ at, body }));
+}
+
+/**
+ * Note on each segment of `command` the substitutions written in it, as
+ * `words.substitutions`, for checkLine(). They are found by where they stand and
+ * not by their text, which may also stand in single quotes.
+ */
+function noteSubstitutions(segments, command) {
+    const placed = placedSubstitutions(command);
+    if (!placed.length) return;
+    let marked = '';
+    let from = 0;
+    for (const [n, { at }] of placed.entries()) {
+        marked += command.slice(from, at) + SUBSTITUTION_MARK + n + SUBSTITUTION_MARK;
+        from = at;
+    }
+    const readings = tokenize(marked + command.slice(from));
+    const mark = new RegExp(`${SUBSTITUTION_MARK}(\\d+)${SUBSTITUTION_MARK}`, 'g');
+    // A line read twice (see tokenize()) lists a substitution twice: the first
+    // counts. A `<<` that is a shift takes the lines after it as its body as
+    // well, so a here-document body is looked at last.
+    const noted = new Set();
+    const note = (at, texts) => {
+        for (const [, n] of texts.join(' ').matchAll(mark)) {
+            if (noted.has(n) || !segments[at]) continue;
+            noted.add(n);
+            (segments[at].substitutions ??= []).push(placed[n].body);
+        }
+    };
+    for (const [at, words] of readings.entries()) note(at, [...words, ...words.outs, words.stdinFrom, words.hereString]);
+    for (const [at, words] of readings.entries()) note(at, [words.heredocBody]);
+}
+
 const LOOPS = new Set(['for', 'select', 'while', 'until']);
 
+/** The word a segment's command starts with, after `do`, `then`, `{` and the like. */
+const leadingWord = (words) => words.find((w) => LOOPS.has(w) || !KEYWORDS.has(w));
+
 /** True for the segment a loop starts with, also after `do`, `then`, `{` and the like. */
-const startsLoop = (words) => LOOPS.has(words.find((w) => LOOPS.has(w) || !KEYWORDS.has(w)));
+const startsLoop = (words) => LOOPS.has(leadingWord(words));
+
+/** The segments a loop's next pass runs: the list of a `for` or `select` is expanded only once. */
+function nextPass([first, ...rest]) {
+    const listed = ['for', 'select'].includes(leadingWord(first));
+    return [listed ? Object.assign(first.slice(), first, { substitutions: [] }) : first, ...rest];
+}
 
 /**
  * Check the segments of a line in order, following the directory changes between
@@ -2929,6 +2992,17 @@ function checkLine(segments, state) {
     const loops = [];
     for (const [at, words] of segments.entries()) {
         if (startsLoop(words)) loops.push({ start: at, left: state.leftCheckout });
+        // The third reading in checkCommand(): a substitution runs here, in a shell of
+        // its own (`f() { x=$(git status); }; cd /tmp; f`). Once is enough: any git
+        // read out there is refused. Reading one again for each call and level it is
+        // nested in would run out of the time budget.
+        for (const sub of (state.following && state.leftCheckout && words.substitutions) || []) {
+            const readOutside = (state.readOutside ??= new Set());
+            if (readOutside.has(sub)) continue;
+            readOutside.add(sub);
+            const refusal = checkCommand(sub, Object.create(state));
+            if (refusal) return refusal;
+        }
         const r = checkSegment(words, state);
         if (r) return r;
         // Any other way the shell may change directory (`eval cd DIR`, `{cd,} DIR`,
@@ -2947,7 +3021,7 @@ function checkLine(segments, state) {
         if (words[0] === 'done') {
             // A loop whose start was not recognized (`time for ...`) is read from the start of the line.
             const { start, left } = loops.pop() ?? { start: 0, left: leftBefore };
-            const again = state.leftCheckout && !left ? checkLine(segments.slice(start, at + 1), Object.create(state)) : null;
+            const again = state.leftCheckout && !left ? checkLine(nextPass(segments.slice(start, at + 1)), Object.create(state)) : null;
             if (again) return again;
         }
     }
@@ -2968,7 +3042,10 @@ export function checkCommand(command, state = {}) {
     const makeText = MAKE_ENV_TEXT.exec(command)?.[0] ?? MAKE_FUNCTION_TEXT.exec(command)?.[0];
     if (makeText !== undefined) state.makeText ??= makeText;
     const substitutions = extractSubstitutions(command);
-    const segments = spreadGroupRedirects(tokenize(command));
+    const read = tokenize(command);
+    // A line that starts outside the checkout has its substitutions read from there below.
+    if (!state.leftCheckout) noteSubstitutions(read, command);
+    const segments = spreadGroupRedirects(read);
     // The functions the line defines and the commands a call of one may run,
     // kept on the state so the text of an eval or a substitution sees them.
     state.functions = new Set([...(state.functions ?? []), ...definedFunctions(command)]);
@@ -2977,11 +3054,16 @@ export function checkCommand(command, state = {}) {
     const { cwd, root, leftCheckout, changed: changedBefore, allexport } = state;
     const exports = () => JSON.stringify([state.allexport, state.exportedEnv]);
     const exportsBefore = exports();
+    const atStart = {}; // the same for the third reading, with nothing the line sets
+    for (const key in state) atStart[key] = state[key]; // inherited ones too
+    atStart.exportedEnv = { ...state.exportedEnv };
     let from = 0;
     for (const sub of substitutions) {
         // Taken before the body is read: its own commands set the flag too.
         const changed = state.changed === true;
-        const r = checkCommand(sub, state);
+        if (state.following && state.leftCheckout) (state.readOutside ??= new Set()).add(sub); // see checkLine()
+        // Outside the third reading a cd in it counts for the line as well, which refuses more.
+        const r = checkCommand(sub, state.following ? Object.create(state) : state);
         if (r) return r;
         // Bash runs a substitution after the commands before it on the line, so
         // `ln -s / t; x="$(cd t && git diff -- x .env)"` follows the link ln made:
@@ -3023,6 +3105,13 @@ export function checkCommand(command, state = {}) {
                     if (again) return again;
                 }
             }
+        }
+        // One in a function or loop body written before the cd can run after it, and
+        // the search by text above can find a quoted copy. So the line is read a third
+        // time as it started, with each substitution read where checkLine() meets it.
+        if (state.leftCheckout && !leftCheckout && !state.rereading && segments.some((words) => words.substitutions)) {
+            const again = checkLine(segments, Object.assign(atStart, { following: true, rereading: true }));
+            if (again) return again;
         }
         if (state.rereading || exports() === exportsBefore) return null;
         // The line exported something. A substitution was read before that, and a

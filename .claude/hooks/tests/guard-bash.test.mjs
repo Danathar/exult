@@ -2104,6 +2104,18 @@ const substitutionAfterCdRefused = [
     // a cd of its own does not hide the one before it
     'cd /tmp; x=$(git status; cd /tmp)',
     'f() { git status; }; cd /tmp; x=$(f)',
+    // in a function or loop body written before the cd, which runs after it (#698)
+    'f() { x=$(git status); }; cd /tmp; f',
+    'f() { echo "`git status`"; }; cd /tmp; f',
+    'f() { cat <(git status); }; cd /tmp; f',
+    'f() { cat <<EOF\n$(git status)\nEOF\n}; cd /tmp; f',
+    'f() { x=$(git status); }; cd /tmp; y=$(f)',
+    '(( n = 1 << 2 ))\nf() { x=$(git status); }\ncd /tmp\nf',
+    'while true; do x=$(git status); cd /tmp; done',
+    'while x=$(git status); do cd /tmp; done',
+    'for i in 1 2; do for j in $(git status); do ls; done; cd /tmp; done',
+    // the same text in single quotes before the cd (#698)
+    "echo '$(git diff -- a .env)'; cd /tmp; x=$(git diff -- a .env)",
 ];
 for (const command of substitutionAfterCdRefused) {
     test(`refuses git in a substitution after leaving the checkout: ${command}`, () => {
@@ -2125,6 +2137,18 @@ const substitutionAfterCdAllowed = [
     '(( n = 1 << 2 )); cd "$(git rev-parse --show-toplevel)"; cd /tmp',
     // a cd in the text of a heredoc is no command
     'cat <<EOF\ncd /tmp\n$(git log -1)\nEOF',
+    // called, or run, before the line leaves
+    'f() { x=$(git status); }; f; cd /tmp',
+    'x=$(git status); f() { ls; }; cd /tmp; f',
+    'x=$(git status); while true; do cd /tmp; done',
+    // the list of a for loop is expanded once, before its first pass
+    'for f in $(git ls-files); do cd /tmp; done',
+    // a cd inside a substitution moves only that substitution
+    'x=$(git status; cd /tmp); cd /tmp',
+    'x=$(cd /tmp; ls); f() { y=$(git status); }; f; cd /tmp',
+    // in single quotes it is text, also after the cd
+    "f() { echo '$(git status)'; }; cd /tmp; f",
+    "x=$(git status); cd /tmp; echo '$(git status)'",
 ];
 for (const command of substitutionAfterCdAllowed) {
     test(`allows a neighbour of git in a substitution after a cd: ${command}`, () => {
@@ -2136,7 +2160,13 @@ for (const command of substitutionAfterCdAllowed) {
 // Reading every level twice would double the work per level and run out of the
 // time budget.
 test('substitutions nested deep, each beside a cd out of the checkout, are read within the time budget', () => {
-    for (const level of [(inner) => `x=$(${inner}); cd /tmp`, (inner) => `cd /tmp; x=$(${inner})`]) {
+    const levels = [
+        (inner) => `x=$(${inner}); cd /tmp`,
+        (inner) => `cd /tmp; x=$(${inner})`,
+        (inner) => `f() { x=$(${inner}); }; cd /tmp; f`,
+        (inner) => `while true; do x=$(${inner}); cd /tmp; done`,
+    ];
+    for (const level of levels) {
         let command = 'date';
         for (let depth = 1; depth <= 30; depth++) command = level(command);
         const r = run(command);
