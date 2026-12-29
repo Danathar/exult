@@ -20,6 +20,7 @@
 #define TERRAIN_USAGE_H
 
 #include "exult_constants.h"
+#include "utils.h"
 
 // Kept free of SDL so that it can be unit tested.
 
@@ -39,6 +40,17 @@ bool Is_terrain_used(const Maps& maps, int tnum) {
 		}
 	}
 	return false;
+}
+
+// Load every map that has a directory in 'static' or 'patch', so that a change to the shared terrain #'s reaches all of them.
+// 'win' is the Game_window. Its get_map(num) loads a map only once, and does not make it the current one.
+template <typename Window>
+void Load_existing_maps(Window& win) {
+	constexpr const int max_maps = 0x100;    // Map directories have two hex digits.
+	// Map 0 is always loaded.
+	for (int num = 1; (num = Find_next_map(num, max_maps - num)) != -1; num++) {
+		win.get_map(num);
+	}
 }
 
 #endif /* TERRAIN_USAGE_H */

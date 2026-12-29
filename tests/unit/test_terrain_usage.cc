@@ -18,11 +18,14 @@
 
 // The check Game_map::delete_terrain makes before it frees a terrain that all
 // maps share (headers/terrain_usage.h): a use on any loaded map counts, not
-// only one on the current map.
+// only one on the current map. Also the search that loads the maps not opened
+// yet before terrains are deleted, inserted or swapped.
 #include "terrain_usage.h"
 
 #include "harness.h"
+#include "utils.h"
 
+#include <string>
 #include <vector>
 
 namespace {
@@ -40,6 +43,15 @@ namespace {
 				return -1;
 			}
 			return cx == special_cx && cy == special_cy ? special : fill;
+		}
+	};
+
+	// Stands in for Game_window: notes which maps it was asked to load.
+	struct Fake_window {
+		std::vector<int> loaded;
+
+		void get_map(int num) {
+			loaded.push_back(num);
 		}
 	};
 }    // namespace
@@ -80,4 +92,28 @@ TEST(terrain_use_is_found_in_the_corner_chunks) {
 			CHECK(Is_terrain_used(maps, 9));
 		}
 	}
+}
+
+TEST(every_map_with_a_directory_is_loaded) {
+	const std::string root("unit_maps_dir");
+	U7rmdir(root.c_str(), true);
+	// Map 1 is in both places, 3 only in the original data, 0x20 and 0xff
+	// only in the patch, after gaps in the numbers.
+	for (const char* dir : {"/static/map01", "/patch/map01", "/static/map03", "/patch/map20", "/patch/mapff"}) {
+		CHECK_EQ(U7mkdir((root + dir).c_str(), 0755, true), 0);
+	}
+	add_system_path("<STATIC>", root + "/static");
+	add_system_path("<PATCH>", root + "/patch");
+	Fake_window win;
+	Load_existing_maps(win);
+	CHECK(win.loaded == (std::vector<int>{1, 3, 0x20, 0xff}));
+
+	// Without a patch directory, only the original maps are there.
+	clear_system_path("<PATCH>");
+	Fake_window no_patch;
+	Load_existing_maps(no_patch);
+	CHECK(no_patch.loaded == (std::vector<int>{1, 3}));
+
+	clear_system_path("<STATIC>");
+	U7rmdir(root.c_str(), true);
 }
