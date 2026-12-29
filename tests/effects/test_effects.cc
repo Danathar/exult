@@ -117,6 +117,9 @@ Game_clock*      Game_singletons::gclock = nullptr;
 
 #include "effects.h"
 
+// The engine gets this from objs.h.
+using Game_object_shared = std::shared_ptr<Game_object>;
+
 class Actor;
 using Actor_vector = std::vector<Actor*>;
 
@@ -299,6 +302,16 @@ Special_effect::Special_effect() : gwin(Game_window::get_instance()) {}
 Special_effect::~Special_effect() = default;
 
 void Special_effect::paint() {}
+
+// ~Effects_manager() deletes text effects too, so the sanitizer build may need
+// Text_effect's type information, which comes with its virtual functions.
+void Text_effect::handle_event(unsigned long, uintptr) {}
+
+void Text_effect::paint() {}
+
+void Text_effect::update_dirty() {}
+
+Text_effect::~Text_effect() = default;
 
 Effects_manager::~Effects_manager() = default;
 
