@@ -90,6 +90,10 @@
 //     eval, `env -S` or a function whose commands run git
 //     (`GIT_EXTERNAL_DIFF=x bash -c 'git diff'`), and when they are exported
 //     after a function, a trap action or a loop body was written but before it runs.
+//     In front of a special builtin (`GIT_EXTERNAL_DIFF=x exit`, `source`, `eval`)
+//     they count for the trap actions of the line, and in POSIX mode or `sh` for
+//     every later command. What a DEBUG, ERR or RETURN action does (a cd, an
+//     export) counts for the commands after the trap.
 //   - git push after a directory change this hook cannot follow (`cd $DIR`,
 //     `eval cd DIR`, a cd name built from braces, wildcards or `$X`): the
 //     repository being pushed cannot be verified.
@@ -244,7 +248,7 @@ import {
     ARGUMENT_ONLY_PROGRAMS, arithmeticAsText, BRACE_INNERMOST, braceForms, braceSequence, BUDGET_MS, changesDirectory, CHDIR, COMMAND_STRING_SEPARATORS, commandNameReader,
     closeParen, commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, fishScripts, GIT_EXEC_OPTION,
     GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, GLOB, globMatches, isAssignment, KEYWORDS, longOptionPrefixes,
-    MAX_BRACE_FORMS, MAX_UNLISTED_INNER, OverBudget, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv, SAFE_ENV, SHELLS, spend, startBudget,
+    MAX_BRACE_FORMS, MAX_UNLISTED_INNER, NOOP_PROGRAMS, OverBudget, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv, SAFE_ENV, SHELLS, spend, startBudget,
     tokenize, unquoted, walkExpanded, WATCHED_ENV, WRAPPERS, wrapperTarget,
 } from './shell-reader.mjs';
 
@@ -2300,6 +2304,45 @@ function withPrefixEnv(env, state, check) {
     return refusal;
 }
 
+// The special builtins. bash keeps a variable in front of one for a trap action
+// the builtin sets off (`X=1 exit`), and in POSIX mode for every later command.
+const SPECIAL_BUILTINS = new Set([
+    ':', '.', 'break', 'continue', 'eval', 'exec', 'exit', 'export', 'readonly',
+    'return', 'set', 'shift', 'source', 'times', 'trap', 'unset',
+]);
+// `sh` is bash in POSIX mode or a shell that follows POSIX here as these do.
+const POSIX_SHELLS = new Set(['sh', 'dash', 'ash', 'ksh', 'mksh', 'yash', 'posh']);
+const POSIX_TEXT = /\bposix\b|POSIXLY_CORRECT/;
+// The trap conditions the shell meets in ordinary running, so that later commands
+// see what the action changed. After an EXIT action no command follows.
+const RUNNING_TRAPS = new Set(['DEBUG', 'ERR', 'RETURN']);
+
+/** `known` and the variables of `env`. A harmless value does not replace the one on record: it may not last. */
+function addEnv(known, env) {
+    const all = { ...known };
+    for (const [name, value] of Object.entries(env)) {
+        if (!Object.hasOwn(all, name) || !NOOP_PROGRAMS.has(value)) all[name] = value;
+    }
+    return all;
+}
+
+/** Record the variables in front of the command `cmd` for what else gets them; see SPECIAL_BUILTINS. */
+function keepBuiltinEnv(cmd, inlineEnv, state) {
+    if (!SPECIAL_BUILTINS.has(cmd) || !Object.keys(inlineEnv).length) return;
+    state.builtinEnv = addEnv(state.builtinEnv, inlineEnv); // for checkTraps()
+    if (state.posix) state.exportedEnv = addEnv(state.exportedEnv, inlineEnv);
+}
+
+/** The refusal for the actions of the traps set so far, run where the shell is by now, or null. */
+function checkTraps(state) {
+    for (const action of state.traps ?? []) {
+        const inner = { traps: [], builtinEnv: undefined, prefixEnv: { ...state.prefixEnv, ...state.builtinEnv } };
+        const refusal = checkCommand(action, Object.assign(Object.create(state), inner));
+        if (refusal) return refusal;
+    }
+    return null;
+}
+
 // Words that end a compound command; a subshell's `)` leaves a segment with no words.
 const GROUP_CLOSERS = new Set(['}', 'fi', 'done', 'esac']);
 
@@ -2467,8 +2510,9 @@ function checkSegment(words, state) {
     // Nested analysis (`bash -c '...'`, `eval`) sees this segment's state, but
     // anything it changes stays inside it, as in a real subshell. The variables
     // in front of this command are in its environment. A trap of this shell does
-    // not run in the nested one.
-    const nested = () => Object.assign(Object.create(state), { prefixEnv: { ...state.prefixEnv, ...inlineEnv }, traps: [] });
+    // not run in the nested one, nor one of the nested shell in this one.
+    const nested = () =>
+        Object.assign(Object.create(state), { prefixEnv: { ...state.prefixEnv, ...inlineEnv }, traps: [], builtinEnv: undefined });
     // Set once the segment runs through xargs: xargs appends words it reads at
     // run time, so no argument check below sees the real command line.
     let xargsFed = false;
@@ -2560,6 +2604,7 @@ function checkSegment(words, state) {
         // bash's `exec -c` clears the environment just as `env -i` does.
         // The options are one letter each (`exec -cl` is `-c -l`); -a takes a value.
         if (cmd === 'exec') {
+            keepBuiltinEnv(cmd, inlineEnv, state);
             for (let k = 1; k < w.length && /^-[a-z]+$/.test(w[k]); k++) {
                 if (w[k].includes('c')) state = Object.assign(Object.create(state), { envCleared: true });
                 if (w[k].endsWith('a')) k++;
@@ -2631,8 +2676,17 @@ function checkSegment(words, state) {
         const refusal = checkCallOutside(cmd, state);
         if (refusal) return refusal;
     }
-    // Kept for checkLine(): the action runs at exit or on a signal, wherever the shell is by then.
-    if (cmd === 'trap') state.traps = [...(state.traps ?? []), (args[0] === '--' ? args[1] : args[0]) ?? ''];
+    keepBuiltinEnv(cmd, inlineEnv, state);
+    if (cmd === 'trap') {
+        // Kept for checkLine(): the action runs at exit or on a signal, wherever the shell is by then.
+        const [action = '', ...conditions] = args[0] === '--' ? args.slice(1) : args;
+        state.traps = [...(state.traps ?? []), action];
+        // `trap 'cd /tmp' DEBUG; git status`: as with eval, what the action changes stays.
+        if (!action.startsWith('-') && conditions.some((c) => RUNNING_TRAPS.has(c.toUpperCase()))) {
+            const refusal = checkCommand(action, state);
+            if (refusal) return refusal;
+        }
+    }
     const env = { ...state.exportedEnv, ...state.prefixEnv, ...inlineEnv };
     // A command the allow rules pre-approve: its redirections, and the files a checker reads.
     const approved = approvedCommand(cmd, args);
@@ -2790,6 +2844,7 @@ function checkSegment(words, state) {
     if (SHELLS.has(cmd)) {
         // `bash -a -c '...'` exports what the string assigns, in that shell only.
         if (turnsOnAllexport(args)) state = Object.assign(Object.create(state), { allexport: true });
+        if (POSIX_SHELLS.has(cmd)) state = Object.assign(Object.create(state), { posix: true });
         // `bash -n` is pre-approved in .claude/settings.json because -n parses a
         // script without running it, but a later `+n` or `+o noexec` turns -n off
         // again: `bash -n +n -c 'cmd'` runs cmd with no prompt. Refuse any word
@@ -2976,9 +3031,24 @@ const leadingWord = (words) => words.find((w) => LOOPS.has(w) || !KEYWORDS.has(w
 /** True for the segment a loop starts with, also after `do`, `then`, `{` and the like. */
 const startsLoop = (words) => LOOPS.has(leadingWord(words));
 
+/**
+ * What the segment `words` opens: how many `{` stand in front of its command, and
+ * whether that is a `for` or `select`, the loops whose body may be `{ ...; }`. Looks
+ * past `time -p`, `coproc NAME` and `function NAME` too.
+ */
+function opening(words) {
+    let braces = 0;
+    for (const [k, w] of words.entries()) {
+        if (w === 'for' || w === 'select') return { braces, listed: true };
+        if (w === '{') braces++;
+        else if (!KEYWORDS.has(w) && !['time', '-p', 'coproc', 'function'].includes(w) && !['coproc', 'function'].includes(words[k - 1])) break;
+    }
+    return { braces, listed: false };
+}
+
 /** The segments a loop's next pass runs: the list of a `for` or `select` is expanded only once. */
 function nextPass([first, ...rest]) {
-    const listed = ['for', 'select'].includes(leadingWord(first));
+    const { listed } = opening(first);
     return [listed ? Object.assign(first.slice(), first, { substitutions: [] }) : first, ...rest];
 }
 
@@ -2986,11 +3056,25 @@ function nextPass([first, ...rest]) {
  * Check the segments of a line in order, following the directory changes between
  * them. Once one leaves the checkout, what still runs after it is read again from
  * there: a loop it stands in (the next pass) and the actions of traps set so far.
+ * The actions are also read with the variables in front of a special builtin.
  */
 function checkLine(segments, state) {
     const leftBefore = state.leftCheckout;
     const loops = [];
+    const braceLoops = []; // `for` and `select` with a body in braces, or whose body is still to come
+    // A loop's next pass, once the line has left the checkout in the pass before it.
+    const readAgain = ({ start, left }, at) =>
+        state.leftCheckout && !left ? checkLine(nextPass(segments.slice(start, at + 1)), Object.create(state)) : null;
     for (const [at, words] of segments.entries()) {
+        const { braces, listed } = opening(words);
+        const header = braceLoops.at(-1);
+        if (header && !header.depth && words[0] === 'do') braceLoops.pop();
+        else if (header && (header.depth || words[0] === '{')) {
+            // No `done` ends this loop, so the next one must not be taken for its end.
+            if (!header.depth && loops.at(-1)?.start === header.start) loops.pop();
+            header.depth += braces;
+        }
+        if (listed) braceLoops.push({ start: at, left: state.leftCheckout, depth: 0 });
         if (startsLoop(words)) loops.push({ start: at, left: state.leftCheckout });
         // The third reading in checkCommand(): a substitution runs here, in a shell of
         // its own (`f() { x=$(git status); }; cd /tmp; f`). Once is enough: any git
@@ -3020,16 +3104,16 @@ function checkLine(segments, state) {
         }
         if (words[0] === 'done') {
             // A loop whose start was not recognized (`time for ...`) is read from the start of the line.
-            const { start, left } = loops.pop() ?? { start: 0, left: leftBefore };
-            const again = state.leftCheckout && !left ? checkLine(nextPass(segments.slice(start, at + 1)), Object.create(state)) : null;
+            const again = readAgain(loops.pop() ?? { start: 0, left: leftBefore }, at);
+            if (again) return again;
+        }
+        for (let k = 0; words[k] === '}' && braceLoops.at(-1)?.depth; k++) {
+            if (--braceLoops.at(-1).depth) continue;
+            const again = readAgain(braceLoops.pop(), at);
             if (again) return again;
         }
     }
-    for (const action of (state.leftCheckout && state.traps) || []) {
-        const refusal = checkCommand(action, Object.assign(Object.create(state), { traps: [] }));
-        if (refusal) return refusal;
-    }
-    return null;
+    return state.leftCheckout || state.builtinEnv ? checkTraps(state) : null;
 }
 
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
@@ -3038,6 +3122,8 @@ export function checkCommand(command, state = {}) {
     if (arithmetic) return arithmetic;
     // A CDPATH set anywhere in the string can send `cd NAME` out of the checkout.
     if (command.includes('CDPATH')) state.cdpath = true;
+    // So can POSIX mode be set (`set -o posix`, `bash --posix`, POSIXLY_CORRECT); see SPECIAL_BUILTINS.
+    if (POSIX_TEXT.test(command)) state.posix = true;
     // A make variable or function set anywhere in the string reaches a make on it; see checkMake().
     const makeText = MAKE_ENV_TEXT.exec(command)?.[0] ?? MAKE_FUNCTION_TEXT.exec(command)?.[0];
     if (makeText !== undefined) state.makeText ??= makeText;
@@ -3122,8 +3208,11 @@ export function checkCommand(command, state = {}) {
             const again = checkCommand(sub, later());
             if (again) return again;
         }
-        const runsLater = state.functions.size > 0 || segments.some((words) => words.includes('do') || words.includes('trap'));
-        return runsLater ? checkLine(segments, later()) : null;
+        const runsLater =
+            state.functions.size > 0 ||
+            segments.some((words) => words.includes('do') || words.includes('trap') || opening(words).listed);
+        // A trap set in the text of an eval is no word of `segments`.
+        return (runsLater ? checkLine(segments, later()) : null) ?? checkTraps(later());
     } finally {
         lineSubstitutions = outer;
         lineCommand = outerCommand;
