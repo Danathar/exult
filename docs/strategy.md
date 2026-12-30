@@ -28,8 +28,9 @@ modestly: this is a personal fork, not a product roadmap. Agent rules are in
 ## Real risks, in order
 
 1. **Savegame and data-file compatibility.** Silent corruption of years-old saves.
-2. **Cross-platform breakage.** The engine ships on eight upstream CI platforms; a
-   Linux-only check can pass while Windows or Android fails.
+2. **Cross-platform breakage.** Upstream ships the engine on eight CI platforms;
+   this fork builds only Linux, so a change can break Windows or Android
+   unnoticed. The owner accepted this on 2026-12-29.
 3. **Memory safety.** Engine code parses game files and runs usecode; bad data
    must not turn into out-of-bounds access.
 4. **Fork drift.** The longer the fork diverges, the harder syncing upstream gets.
@@ -41,7 +42,7 @@ modestly: this is a personal fork, not a product roadmap. Agent rules are in
 | goal | measured by | where |
 |---|---|---|
 | Reach and hold the target ACMM level | open `acmm`-labelled issues | `gh issue list --repo Danathar/exult --label acmm --state open` |
-| `master` stays green | `CI` and the upstream `ci-*` jobs on pushes | `gh run list --repo Danathar/exult --branch master --limit 10` |
+| `master` stays green | `CI` and the upstream `ci-linux` jobs on pushes | `gh run list --repo Danathar/exult --branch master --limit 10` |
 | Tests exist and do not regress | `tests/`, `Coverage gate` | [quality.md](quality.md) |
 | Change flow is visible | PR counts and times | [metrics.md](metrics.md), [metrics/](metrics/README.md) |
 | Agent work is traceable | `Closes #N` on every PR and a ledger | [agent-tasks/](agent-tasks/README.md) |
@@ -107,3 +108,11 @@ upstream platform builds have not run since 2026-10-19, while
 [quality.md](quality.md) still lists the matrix as running and says to treat a
 red one as a blocker. Whether to turn them back on is the owner's decision, in
 issue #599; this page records the state and does not change it.
+
+## Decision on 2026-12-29: build only for Linux
+
+The owner uses only the Linux version. `ci-windows`, `ci-msvc`, `ci-macos`,
+`ci-ios`, `ci-android`, `ci-freebsd` and `ci-omnios` are switched off for good;
+`ci-linux`, `CI` and CodeQL stay on. This replaces the decision on #599 and
+closes the question the 2026-12-21 reading left open. A switched-off platform
+build is not a gap to report (#697).

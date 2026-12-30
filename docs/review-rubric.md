@@ -64,8 +64,8 @@ thread either way.
       signedness, `long` size or `/` path separators.
 - [ ] New source files are added to every build system that lists sources.
 - [ ] C++17 only; no compiler extensions the other platforms lack.
-- [ ] Upstream's `ci-*.yml` matrix (Linux, macOS, Windows MinGW/MSVC, Android,
-      iOS, FreeBSD, OmniOS) is the reference; say which ran on the PR.
+- [ ] Only `ci-linux` of upstream's `ci-*.yml` matrix is switched on (see
+      [AGENTS.md](../AGENTS.md)); say whether it ran on the PR.
 
 ## 5. Performance
 

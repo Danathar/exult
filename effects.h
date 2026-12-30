@@ -233,7 +233,7 @@ class Homing_projectile : public Special_effect {
 	ShapeID          sprite;
 	int              weapon;              // The weapon's shape number.
 	Game_object_weak attacker;            // Who is responsible for the attack.
-	Actor*           target;              // We'll follow this around if not nullptr.
+	Game_object_weak target;              // Actor we follow around, while it exists.
 	Tile_coord       pos;                 // Current position.
 	Tile_coord       dest;                // Destination pos for when there is no target.
 	bool             stationary;          // If the effect should seek new targets.
@@ -246,6 +246,7 @@ class Homing_projectile : public Special_effect {
 
 public:
 	Homing_projectile(int shnum, Game_object* att, Game_object* trg, const Tile_coord& sp, const Tile_coord& tp);
+	~Homing_projectile() override;
 	// For Time_sensitive:
 	void handle_event(unsigned long time, uintptr udata) override;
 	// Render.

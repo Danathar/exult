@@ -9,14 +9,7 @@
     "workflows": [
         "CI",
         "Coverage gate",
-        "ci-linux",
-        "ci-macos",
-        "ci-windows",
-        "ci-msvc",
-        "ci-android",
-        "ci-ios",
-        "ci-freebsd",
-        "ci-omnios"
+        "ci-linux"
     ],
     "rules": {
         "failure_rate_threshold": "A workflow is flagged when failed or timed-out runs divided by completed runs (success, failure, timed_out) in the window exceeds this fraction. Cancelled and skipped runs are ignored.",

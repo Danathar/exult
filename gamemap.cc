@@ -50,6 +50,7 @@
 #include "objs.h"
 #include "shapeinf.h"
 #include "spellbook.h"
+#include "terrain_usage.h"
 #include "ucsched.h"
 #include "virstone.h"
 #include "weaponinf.h"
@@ -494,6 +495,10 @@ void Game_map::write_static() {
 	U7mkdir("<PATCH>", 0755);    // Create dir if not already there.
 	//  Don't use PATCHDAT define cause
 	//  it has a trailing slash
+	if (num != 0) {
+		// A map that was only in 'static' has no directory in 'patch' yet.
+		U7mkdir(get_mapped_name("<PATCH>/", fname), 0755);
+	}
 
 	int schunk;    // Write each superchunk to 'static'.
 	for (schunk = 0; schunk < c_num_schunks * c_num_schunks; schunk++) {
@@ -1273,6 +1278,8 @@ bool Game_map::swap_terrains(int tnum    // Swap tnum and tnum + 1.
 	if (tnum < 0 || static_cast<unsigned>(tnum) >= chunk_terrains->size() - 1) {
 		return false;    // Out of bounds.
 	}
+	Game_window* gwin = Game_window::get_instance();
+	Load_existing_maps(*gwin);    // They all need the new numbers.
 	// Swap in list.
 	Chunk_terrain* tmp = get_terrain(tnum);
 	tmp->set_modified();
@@ -1281,7 +1288,6 @@ bool Game_map::swap_terrains(int tnum    // Swap tnum and tnum + 1.
 	(*chunk_terrains)[tnum + 1] = tmp;
 	chunk_terrains_modified     = true;
 	// Update terrain maps.
-	Game_window*             gwin = Game_window::get_instance();
 	const vector<Game_map*>& maps = gwin->get_maps();
 	for (auto* map : maps) {
 		if (!map) {
@@ -1373,6 +1379,7 @@ bool Game_map::insert_terrain(
 	if (tnum < -1 || tnum >= static_cast<int>(chunk_terrains->size())) {
 		return false;    // Invalid #.
 	}
+	Load_existing_maps(*gwin);        // They all need the new numbers.
 	get_all_terrain();                // Need all of 'u7chunks' read in.
 	unsigned char buf[ntiles * 3];    // Set up buffer with shape #'s.
 	if (dup && tnum >= 0) {
@@ -1428,14 +1435,21 @@ bool Game_map::insert_terrain(
 }
 
 /*
- *  Remove a terrain, updating the map.
+ *  Remove an unused terrain, updating the maps.
  *
- *  Output: false if unsuccessful.
+ *  Output: false if unsuccessful, or if any map still uses it.
  */
 
 bool Game_map::delete_terrain(int tnum) {
 	if (tnum < 0 || static_cast<unsigned>(tnum) >= chunk_terrains->size()) {
 		return false;    // Out of bounds.
+	}
+	Game_window* gwin = Game_window::get_instance();
+	Load_existing_maps(*gwin);
+	const vector<Game_map*>& maps = gwin->get_maps();
+	// All maps share the terrains, and ExultStudio only checks the current map.
+	if (Is_terrain_used(maps, tnum)) {
+		return false;
 	}
 	const int sz = chunk_terrains->size();
 	delete (*chunk_terrains)[tnum];
@@ -1448,8 +1462,6 @@ bool Game_map::delete_terrain(int tnum) {
 	chunk_terrains->resize(sz - 1);
 	chunk_terrains_modified = true;
 	// Update terrain map.
-	Game_window*             gwin = Game_window::get_instance();
-	const vector<Game_map*>& maps = gwin->get_maps();
 	for (auto* map : maps) {
 		if (!map) {
 			continue;

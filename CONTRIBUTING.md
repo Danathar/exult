@@ -59,9 +59,10 @@ sudo apt-get install build-essential autoconf automake libtool pkg-config \
 autoreconf -v -i && ./configure && make -j"$(nproc)"
 ```
 
-Other platforms (Windows MinGW/MSVC, macOS, Android, iOS, FreeBSD, OmniOS) are
-built by the upstream `ci-*.yml` workflows; see `README` and `README.windows`,
-`README.macOS`.
+This fork builds only Linux: the workflows for other platforms (Windows
+MinGW/MSVC, macOS, Android, iOS, FreeBSD, OmniOS) are switched off (see
+[AGENTS.md](AGENTS.md)). For building on them, see `README`, `README.windows`
+and `README.macOS`.
 
 ## Tests
 

@@ -134,6 +134,24 @@ run_tqueue() {
 
 run_tqueue "$build"
 
+# The effects test compiles the Death Vortex and lightning functions, copied out
+# of effects.cc, against stand-ins for the engine classes they use
+# (tests/effects): the whole file would need most of the engine.
+# run_effects DIR [FLAG...]: build the effects test into DIR with FLAG... and run it.
+run_effects() {
+	local dir=$1
+	shift
+	echo "== Special effects test =="
+	mkdir -p "$dir"
+	# Each definition runs from its unindented first line to the next unindented '}'.
+	awk '/^([^ \t\/].*)?(Homing_projectile|Lightning_effect)::/ && !/;/ {copy = 1} copy {print} copy && /^}/ {copy = 0}' \
+		"$root/effects.cc" >"$dir/effects_under_test.inc"
+	"$cxx" "${scalefx_flags[@]}" "$@" -I"$dir" "${includes[@]}" "$root/tests/effects/test_effects.cc" -o "$dir/test-effects"
+	"$dir/test-effects"
+}
+
+run_effects "$build"
+
 if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	echo "== Second pass: AddressSanitizer and UndefinedBehaviorSanitizer =="
 	# Leaks are not checked yet: the leak count is not known. abort_on_error and
@@ -144,4 +162,5 @@ if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	build_and_run "$build-asan" "${sanitize_flags[@]}"
 	run_scalefx "$build-asan" "${sanitize_flags[@]}"
 	run_tqueue "$build-asan" "${sanitize_flags[@]}"
+	run_effects "$build-asan" "${sanitize_flags[@]}"
 fi
