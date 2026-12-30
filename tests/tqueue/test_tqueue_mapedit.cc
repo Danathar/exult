@@ -16,9 +16,10 @@
  *  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 
-// Time_queue in map edit mode: an event handler may remove other entries,
-// including the one that was due next (a follower going dormant). While paused,
-// a handler's re-added entry can be due at once, and must wait for the next call.
+// Time_queue in map edit mode and while paused: an event handler may remove
+// other entries, including the one that was due next (a follower going dormant,
+// an actor killed by an explosion). In map edit mode, a re-added avatar entry
+// can be due at once while paused, and must wait for the next call.
 
 // Skip the engine headers tqueue.cc includes and provide only what it uses.
 #define INCL_ACTORS
@@ -61,8 +62,10 @@ public:
 };
 
 struct Cheat {
+	bool map_editor = true;
+
 	bool in_map_editor() const {
-		return true;
+		return map_editor;
 	}
 } cheat;
 
@@ -99,10 +102,51 @@ namespace {
 		}
 		return true;
 	}
+
+	// Runs while paused, like an explosion that kills an actor during a conversation.
+	class Remover : public Time_sensitive {
+	public:
+		Time_queue*     queue  = nullptr;
+		Time_sensitive* victim = nullptr;
+		int             runs   = 0;
+
+		void handle_event(unsigned long, uintptr) override {
+			++runs;
+			queue->remove(victim);
+		}
+	};
+
+	// Outside map edit mode, a paused queue runs only the entries marked
+	// 'always'. One of them may remove the entry that comes next.
+	bool paused_always_survives_removal_of_next() {
+		cheat.map_editor = false;
+		Time_queue queue;
+		Remover    explosion;
+		Counter    actor;
+		Counter    text;
+		explosion.set_always(true);
+		text.set_always(true);
+		explosion.queue  = &queue;
+		explosion.victim = &actor;
+
+		queue.add(10, &explosion);
+		queue.add(20, &actor);    // Next in line when the explosion removes it.
+		queue.add(30, &text);
+		queue.pause(100);
+		queue.activate(100);
+		cheat.map_editor = true;
+
+		if (explosion.runs != 1 || actor.runs != 0 || text.runs != 1 || actor.in_queue() || text.in_queue()) {
+			std::cerr << "tqueue paused removal test failed: explosion " << explosion.runs << ", actor " << actor.runs << ", text "
+					  << text.runs << "\n";
+			return false;
+		}
+		return true;
+	}
 }    // namespace
 
 int main() {
-	if (!paused_readd_runs_once()) {
+	if (!paused_readd_runs_once() || !paused_always_survives_removal_of_next()) {
 		return 1;
 	}
 	Time_queue queue;
