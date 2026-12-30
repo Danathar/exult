@@ -1007,15 +1007,27 @@ Homing_projectile::Homing_projectile(    // A better name is welcome...
 	attacker   = weak_from_obj(att);
 	pos        = sp;
 	dest       = tp;
-	target     = trg ? trg->as_actor() : nullptr;
-	stationary = target == nullptr;    // If true, the sprite will 'park' at
-									   // dest
+	Actor* act = trg ? trg->as_actor() : nullptr;
+	target     = weak_from_obj(act);
+	stationary = act == nullptr;    // If true, the sprite will 'park' at
+									// dest
 	frames = sprite.get_num_frames();
 	// Go for 20 seconds.
 	stop_time = Game::get_ticks() + 20 * 1000;
 	// Start immediately.
 	gwin->get_tqueue()->add(Game::get_ticks(), this);
-	channel = Audio::get_ptr()->play_sound_effect(sfx, pos, -1);
+	// Repeat until the effect goes away.
+	channel = Audio::get_ptr()->play_sound_effect(sfx, pos, AUDIO_MAX_VOLUME, -1);
+}
+
+/**
+ *  Stop the sound, which repeats until told to stop.
+ */
+
+Homing_projectile::~Homing_projectile() {
+	if (channel >= 0) {
+		Audio::get_ptr()->stop_sound_effect(channel);
+	}
 }
 
 /**
@@ -1043,12 +1055,15 @@ void Homing_projectile::handle_event(
 		uintptr       udata) {
 	const int width = add_dirty();    // Repaint old area.
 
-	if ((target && !target->is_dead()) || stationary) {
+	// The target may be gone, e.g. a monster left behind by the Avatar.
+	const Game_object_shared target_obj = target.lock();
+	Actor*                   followed   = target_obj ? target_obj->as_actor() : nullptr;
+	if ((followed && !followed->is_dead()) || stationary) {
 		// Move to target/destination if needed
-		const Tile_coord tpos   = stationary ? dest : target->get_tile();
+		const Tile_coord tpos   = stationary ? dest : followed->get_tile();
 		const int        deltax = tpos.tx - pos.tx;
 		const int        deltay = tpos.ty - pos.ty;
-		const int        deltaz = tpos.tz + (stationary ? 0 : target->get_info().get_3d_height() / 2) - pos.tz;
+		const int        deltaz = tpos.tz + (stationary ? 0 : followed->get_info().get_3d_height() / 2) - pos.tz;
 		const int        absx   = deltax >= 0 ? deltax : -deltax;
 		const int        absy   = deltay >= 0 ? deltay : -deltay;
 		const int        absz   = deltaz >= 0 ? deltaz : -deltaz;
@@ -1065,7 +1080,7 @@ void Homing_projectile::handle_event(
 			}
 		}
 	} else {
-		// The target has been killed; find another one
+		// The target has been killed or removed; find another one
 		Actor_vector npcs;    // Find NPC's.
 		Game_object::find_nearby_actors(npcs, pos, -1, 30);
 		Actor* nearest  = nullptr;
@@ -1083,7 +1098,7 @@ void Homing_projectile::handle_event(
 				}
 			}
 		}
-		target = nearest;
+		target = weak_from_obj(nearest);
 	}
 	if (curtime > next_damage_time) {    // Time to cause damage.
 		// Do it every second.
@@ -1109,10 +1124,6 @@ void Homing_projectile::handle_event(
 		}
 		channel = Audio::get_ptr()->update_sound_effect(channel, pos);
 	} else {
-		if (channel >= 0) {
-			AudioMixer::get_instance()->stopSample(channel);
-			channel = -1;
-		}
 		gwin->set_all_dirty();
 		auto ownHandle = eman->remove_effect(this);
 		return;
@@ -1609,7 +1620,8 @@ public:
  */
 
 Lightning_effect::~Lightning_effect() {
-	if (flashing) {    // Be sure palette is restored.
+	if (flashing) {        // Be sure palette is restored.
+		active = false;    // Let other lightning flash.
 		Game_window::get_instance()->get_clock()->set_palette();
 	}
 }
