@@ -117,6 +117,7 @@ EXULTSOURCES =	\
 	headers/saveinfo_checks.h	\
 	headers/schedule_table.h	\
 	headers/span.h	\
+	headers/terrain_usage.h	\
 	headers/walk_keys.h	\
 	headers/weather_save.h	\
 	touchui.cc	\

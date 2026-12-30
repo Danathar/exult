@@ -19,6 +19,9 @@ run here.
 against stand-ins for `Cheat`, `Game_window`, `Main_actor` and SDL, and checks map edit mode
 when an event handler removes a queued entry, and that the avatar runs once per call when
 it is re-added already due while paused.
+`tests/effects/test_effects.cc` is one more: the script copies the Death Vortex and lightning
+functions out of `effects.cc` and compiles them against stand-ins, to check a target deleted
+while followed, the looping sound and its stop, and lightning after a flash is cut short.
 
 ```sh
 tests/run-unit-tests.sh                 # g++
