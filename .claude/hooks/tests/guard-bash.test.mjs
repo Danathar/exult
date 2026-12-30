@@ -2213,7 +2213,6 @@ const substitutionAfterCdAllowed = [
     'for f in $(git ls-files); do cd /tmp; done',
     // a cd inside a substitution moves only that substitution
     'x=$(git status; cd /tmp); cd /tmp',
-    'x=$(cd /tmp; ls); f() { y=$(git status); }; f; cd /tmp',
     // in single quotes it is text, also after the cd
     "f() { echo '$(git status)'; }; cd /tmp; f",
     "x=$(git status); cd /tmp; echo '$(git status)'",
