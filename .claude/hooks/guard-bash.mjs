@@ -93,7 +93,8 @@
 //     In front of a special builtin (`GIT_EXTERNAL_DIFF=x exit`, `source`, `eval`)
 //     they count for the trap actions of the line, and in POSIX mode or `sh` for
 //     every later command. What a DEBUG, ERR or RETURN action does (a cd, an
-//     export) counts for the commands after the trap.
+//     export) counts for the commands after the trap, but it may never run, so
+//     it takes back nothing that was refused before it.
 //   - git push after a directory change this hook cannot follow (`cd $DIR`,
 //     `eval cd DIR`, a cd name built from braces, wildcards or `$X`): the
 //     repository being pushed cannot be verified.
@@ -2336,7 +2337,12 @@ function keepBuiltinEnv(cmd, inlineEnv, state) {
 /** The refusal for the actions of the traps set so far, run where the shell is by now, or null. */
 function checkTraps(state) {
     for (const action of state.traps ?? []) {
-        const inner = { traps: [], builtinEnv: undefined, prefixEnv: { ...state.prefixEnv, ...state.builtinEnv } };
+        const inner = {
+            traps: [],
+            builtinEnv: undefined,
+            prefixEnv: { ...state.prefixEnv, ...state.builtinEnv },
+            exportedEnv: { ...state.exportedEnv }, // a copy: what the action exports must not reach the caller
+        };
         const refusal = checkCommand(action, Object.assign(Object.create(state), inner));
         if (refusal) return refusal;
     }
@@ -2683,8 +2689,21 @@ function checkSegment(words, state) {
         state.traps = [...(state.traps ?? []), action];
         // `trap 'cd /tmp' DEBUG; git status`: as with eval, what the action changes stays.
         if (!action.startsWith('-') && conditions.some((c) => RUNNING_TRAPS.has(c.toUpperCase()))) {
+            const { cwd, exportedGhRepo } = state;
+            const exportsBefore = { ...state.exportedEnv };
             const refusal = checkCommand(action, state);
             if (refusal) return refusal;
+            // The action may also never run (no command fails, no function returns), so
+            // a harmless value it sets does not replace a risky one, and after a cd in
+            // it the shell may be in either directory.
+            Object.assign(state.exportedEnv ?? {}, addEnv(exportsBefore, state.exportedEnv ?? {}));
+            if (exportedGhRepo !== undefined && !isTarget(exportedGhRepo)) state.exportedGhRepo = exportedGhRepo;
+            if (state.cwd !== cwd) {
+                state.leftCheckout ??= `trap '${action}'`;
+                state.cwd = cwd;
+            }
+            // The action is read once more below, as text of a program: on a copy, for the same reason.
+            state = Object.assign(Object.create(state), { exportedEnv: { ...state.exportedEnv } });
         }
     }
     const env = { ...state.exportedEnv, ...state.prefixEnv, ...inlineEnv };
@@ -2999,14 +3018,13 @@ function placedSubstitutions(command) {
  */
 function noteSubstitutions(segments, command) {
     const placed = placedSubstitutions(command);
-    if (!placed.length) return;
     let marked = '';
     let from = 0;
     for (const [n, { at }] of placed.entries()) {
         marked += command.slice(from, at) + SUBSTITUTION_MARK + n + SUBSTITUTION_MARK;
         from = at;
     }
-    const readings = tokenize(marked + command.slice(from));
+    const readings = placed.length ? tokenize(marked + command.slice(from)) : []; // with none, there is nothing to look for
     const mark = new RegExp(`${SUBSTITUTION_MARK}(\\d+)${SUBSTITUTION_MARK}`, 'g');
     // A line read twice (see tokenize()) lists a substitution twice: the first
     // counts. A `<<` that is a shift takes the lines after it as its body as
@@ -3077,13 +3095,10 @@ function checkLine(segments, state) {
         if (listed) braceLoops.push({ start: at, left: state.leftCheckout, depth: 0 });
         if (startsLoop(words)) loops.push({ start: at, left: state.leftCheckout });
         // The third reading in checkCommand(): a substitution runs here, in a shell of
-        // its own (`f() { x=$(git status); }; cd /tmp; f`). Once is enough: any git
-        // read out there is refused. Reading one again for each call and level it is
-        // nested in would run out of the time budget.
+        // its own (`f() { x=$(git status); }; cd /tmp; f`). The ones nested in it are
+        // read by checkCommand(), which notes none on a line that starts out there:
+        // reading each level twice would run out of the time budget.
         for (const sub of (state.following && state.leftCheckout && words.substitutions) || []) {
-            const readOutside = (state.readOutside ??= new Set());
-            if (readOutside.has(sub)) continue;
-            readOutside.add(sub);
             const refusal = checkCommand(sub, Object.create(state));
             if (refusal) return refusal;
         }
@@ -3147,7 +3162,6 @@ export function checkCommand(command, state = {}) {
     for (const sub of substitutions) {
         // Taken before the body is read: its own commands set the flag too.
         const changed = state.changed === true;
-        if (state.following && state.leftCheckout) (state.readOutside ??= new Set()).add(sub); // see checkLine()
         // Outside the third reading a cd in it counts for the line as well, which refuses more.
         const r = checkCommand(sub, state.following ? Object.create(state) : state);
         if (r) return r;

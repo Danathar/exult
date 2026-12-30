@@ -92,7 +92,8 @@ layer assumes the one inside it can fail.
    A git command that runs only after the line has left the checkout is refused
    even when it is written before the `cd`: in a function called later, a trap
    action, or a loop's next pass. What a `DEBUG`, `ERR` or `RETURN` trap action
-   changes (a `cd`, an `export`) counts for the commands after it. A git command
+   changes (a `cd`, an `export`) counts for the commands after it, but takes back
+   nothing refused before it, since the action may never run. A git command
    inside `$(...)` that runs after the `cd` is refused as it is outside one.
    Text given to `source /dev/stdin` is read as commands, as text given to a
    shell is.

@@ -2057,6 +2057,7 @@ const runsLaterRefused = [
     [`trap 'git diff HEAD~1 HEAD' EXIT; ${EVIL} exec`, EVIL_SET],
     [`trap 'git diff HEAD~1 HEAD' RETURN; ${EVIL} source /dev/null`, EVIL_SET],
     [`trap 'git diff HEAD~1 HEAD' RETURN; ${EVIL} . /dev/null`, EVIL_SET],
+    [`trap 'git diff HEAD~1 HEAD' RETURN; f() { ${EVIL} return; }; f`, EVIL_SET],
     [`trap 'git diff HEAD~1 HEAD' ERR; ${EVIL} eval false`, EVIL_SET],
     [`trap 'git diff HEAD~1 HEAD' DEBUG; ${EVIL} eval true`, EVIL_SET],
     [`trap 'git diff HEAD~1 HEAD' EXIT; eval '${EVIL} exit'`, EVIL_SET],
@@ -2073,7 +2074,7 @@ const runsLaterRefused = [
     [`f() { git diff; }; set -o posix; ${EVIL} :; f`, EVIL_SET],
     [`export POSIXLY_CORRECT=1; ${EVIL} :; git diff HEAD~1 HEAD`, EVIL_SET],
     [`bash --posix -c '${EVIL} :; git diff HEAD~1 HEAD'`, EVIL_SET],
-    [`sh -c '${EVIL} :; git diff HEAD~1 HEAD'`, EVIL_SET],
+    ...['sh', 'dash', 'ash', 'ksh', 'mksh', 'yash', 'posh'].map((shell) => [`${shell} -c '${EVIL} :; git diff HEAD~1 HEAD'`, EVIL_SET]),
     ['set -o posix; GIT_PAGER=/tmp/evil :; GIT_PAGER=cat :; git log -1', /GIT_PAGER set/],
     // what a DEBUG, ERR or RETURN action changes holds for the commands after it
     ["trap 'cd /tmp' DEBUG; git diff -- a .env", LEFT],
@@ -2081,6 +2082,20 @@ const runsLaterRefused = [
     ["trap -- 'cd /tmp' EXIT ERR; false; git status", LEFT],
     ["trap 'cd /tmp' RETURN; . ./settings; git status", LEFT],
     [`trap 'export ${EVIL}' DEBUG; git diff HEAD~1 HEAD`, EVIL_SET],
+    // an action that is refused by itself
+    ["trap 'HOME=/tmp' ERR; git status", /changes where git reads its global config/],
+    // the action may never run, so a harmless value in it does not replace a risky one
+    ["export GIT_EDITOR=./m; trap 'export GIT_EDITOR=true' ERR; git commit --amend", /GIT_EDITOR set/],
+    ["export GIT_PAGER=./m; trap 'export GIT_PAGER=cat' RETURN; git log -1", /GIT_PAGER set/],
+    ["export GIT_EDITOR=./m; trap 'export GIT_EDITOR=true; git status' ERR; git commit --amend", /GIT_EDITOR set/],
+    ["export GH_REPO=other/repo; trap 'export GH_REPO=Danathar/exult' ERR; gh pr list", /GH_REPO is "other\/repo"/],
+    ["trap 'export GH_REPO=other/repo' ERR; gh pr list", /GH_REPO is "other\/repo"/],
+    // nor does one in an EXIT action, which runs after the commands that follow
+    [`export GIT_EDITOR=./m; eval "trap 'export GIT_EDITOR=true' EXIT; X=1 :"; git commit --amend`, /GIT_EDITOR set/],
+    // after a cd in it the shell may be in either directory, as after `eval cd tests`
+    ["trap 'cd tests' ERR; git status", /`git` after `trap 'cd tests'`/],
+    // a loop's next pass gets the export, also on a line that leaves the checkout later
+    [`for i in 1 2; do x=$(git diff HEAD~1 HEAD); export ${EVIL}; done; cd /tmp`, EVIL_SET],
     // the body of a for or select loop in braces
     [`for i in 1 2; { git diff HEAD~1 HEAD; export ${EVIL}; }`, EVIL_SET],
     [`time for i in 1 2; { git diff HEAD~1 HEAD; export ${EVIL}; }`, EVIL_SET],
@@ -2089,6 +2104,10 @@ const runsLaterRefused = [
     ['select i in 1 2; { git status; cd /tmp; }', LEFT],
     ['time -p for i in 1 2; { git status; cd /tmp; }', LEFT],
     ['function f { for i in 1 2; { git status; cd /tmp; }; }; f', LEFT],
+    // with no call on the line, only the loop itself is read again
+    ['function f { for i in 1 2; { git status; cd /tmp; }; }', LEFT],
+    ['coproc for i in 1 2; { git status; cd /tmp; }', LEFT],
+    ['coproc NAME { for i in 1 2; { git status; cd /tmp; }; }', LEFT],
     ['for i in 1 2; { { ls; }; git status; cd /tmp; }', LEFT],
     ['for i in 1 2; { for j in 1 2; { ls; }; git status; cd /tmp; }', LEFT],
     ['for i in 1 2; { for j in 1 2; do ls; done; git status; cd /tmp; }', LEFT],
@@ -2145,6 +2164,8 @@ const runsLaterAllowed = [
     // loops in braces that change nothing for the git in or before them
     'for i in 1 2; { git status; }; cd /tmp',
     'git status; for i in 1 2; { cd /tmp; }',
+    // the inner loop is read again from its own start, not from the start of the line
+    'git status; for i in 1 2; { while read x; do cd /tmp; done; }',
     'for f in $(git ls-files); { cd /tmp; }',
     'for i in 1 2; { ls; }; git status; cd /tmp',
     `git diff HEAD~1 HEAD; echo for; export ${EVIL}`,
@@ -2184,6 +2205,10 @@ const substitutionAfterCdRefused = [
     'for i in 1 2; do for j in $(git status); do ls; done; cd /tmp; done',
     // the same text in single quotes before the cd (#698)
     "echo '$(git diff -- a .env)'; cd /tmp; x=$(git diff -- a .env)",
+    // the same with a here-document body after the cd
+    "echo '\n$(git status)\n'; cd /tmp; cat <<EOF\n$(git status)\nEOF",
+    // a harmless substitution before it in the body does not end the check
+    'f() { x=$(date); y=$(git status); }; cd /tmp; f',
 ];
 for (const command of substitutionAfterCdRefused) {
     test(`refuses git in a substitution after leaving the checkout: ${command}`, () => {
@@ -2205,6 +2230,8 @@ const substitutionAfterCdAllowed = [
     '(( n = 1 << 2 )); cd "$(git rev-parse --show-toplevel)"; cd /tmp',
     // a cd in the text of a heredoc is no command
     'cat <<EOF\ncd /tmp\n$(git log -1)\nEOF',
+    // nor is a body that holds `((`, which the reader reads twice, one that runs after the cd
+    'cat <<EOF\n$(git status)\n(( 1 << 2 ))\nEOF\ncd /tmp\nls',
     // called, or run, before the line leaves
     'f() { x=$(git status); }; f; cd /tmp',
     'x=$(git status); f() { ls; }; cd /tmp; f',
@@ -2232,10 +2259,12 @@ test('substitutions nested deep, each beside a cd out of the checkout, are read 
         (inner) => `cd /tmp; x=$(${inner})`,
         (inner) => `f() { x=$(${inner}); }; cd /tmp; f`,
         (inner) => `while true; do x=$(${inner}); cd /tmp; done`,
+        // the text of another shell, which starts inside the checkout at every level
+        (inner, depth) => `x=$(date)\nbash <<'E${depth}'\n${inner}\nE${depth}\ncd /tmp`,
     ];
     for (const level of levels) {
         let command = 'date';
-        for (let depth = 1; depth <= 30; depth++) command = level(command);
+        for (let depth = 1; depth <= 30; depth++) command = level(command, depth);
         const r = run(command);
         assert.equal(r.status, 0, r.stderr);
     }
