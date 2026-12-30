@@ -27,6 +27,13 @@ on:
       - "!.gitignore"
       - "!.gitattributes"
       - "!.github/workflows/*"
+      - "!.claude/**"
+      - "!.cursor/**"
+      - "!.github/**"
+      - "!policies/**"
+      - "!scripts/**"
+      - "!tests/**"
+      - "!risk-config.json"
       - ".github/workflows/codeql.yml"
   pull_request:
     # The branches below must be a subset of the branches above
@@ -55,6 +62,13 @@ on:
       - "!.gitignore"
       - "!.gitattributes"
       - "!.github/workflows/*"
+      - "!.claude/**"
+      - "!.cursor/**"
+      - "!.github/**"
+      - "!policies/**"
+      - "!scripts/**"
+      - "!tests/**"
+      - "!risk-config.json"
       - ".github/workflows/codeql.yml"
   schedule:
     - cron: "25 18 * * 4"
