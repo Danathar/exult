@@ -165,7 +165,7 @@ void Monster_actor::equip(const Monster_info* inf, bool temporary) {
 			// Randomize quantity for shapes that have a quantity value. This
 			// matches behavior of the original games, where some items (like
 			// gold coins) can be any amount in this range.
-			int amount = 1 + (rand() % elem.quantity);
+			const int amount = elem.get_random_quantity();
 			create_quantity(amount, elem.shapenum, c_any_qual, frnum, temporary);
 		} else {
 			create_quantity(elem.quantity, elem.shapenum, c_any_qual, frnum, temporary);

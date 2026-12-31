@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <array>
 #include <cassert>
+#include <cstdlib>
 #include <iosfwd>
 #include <vector>
 
@@ -63,6 +64,11 @@ public:
 
 	int get_quantity() const {
 		return quantity;
+	}
+
+	// # to create of a shape that has a quantity: random, at most 'quantity'.
+	int get_random_quantity() const {
+		return quantity > 0 ? 1 + (std::rand() % quantity) : 0;    // 0 is a valid setting in ExultStudio.
 	}
 };
 
