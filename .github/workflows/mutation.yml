@@ -7,8 +7,9 @@ name: Mutation check
 # files the unit build never sees are skipped, so most engine-only PRs finish
 # after one baseline build. Changed lines of the Claude Code hooks in
 # .claude/hooks/*.mjs get JavaScript edits and run the Node hook and script
-# tests instead; Node 24 is installed because Debian's Node 20 `node --test`
-# does not expand the test globs.
+# tests instead; changed lines of the repository's own scripts/*.mjs get the
+# same edits and run the Node script tests only. Node 24 is installed because
+# Debian's Node 20 `node --test` does not expand the test globs.
 
 on:
   pull_request:

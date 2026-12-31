@@ -23,6 +23,11 @@ failed, `node --test 'scripts/tests/*.test.mjs'` instead of the unit build. A
 mutant survives only when both pass. A hook mutant `node --check` rejects is not
 counted. Without `node` on the PATH the hooks are skipped.
 
+The repository's own scripts in `scripts/*.mjs` (outside `scripts/tests/`)
+enforce the policy, signature and audit rules. Their changed lines get the same
+JavaScript edits and `node --check`, but each mutant runs only
+`node --test 'scripts/tests/*.test.mjs'`. They too are skipped without `node`.
+
 The edits, each applied on its own:
 
 - a comparison negated (`==` to `!=`) or moved across its boundary
@@ -35,7 +40,7 @@ The edits, each applied on its own:
 - `continue` or `break` dropped
 - a statement line that is not a declaration or a `return` dropped
 
-The JavaScript edits for the hooks:
+The JavaScript edits for the hooks and scripts:
 
 - `===` negated to `!==` and back
 - `true` swapped with `false`
@@ -80,11 +85,10 @@ EQUIVALENTS_NAME = "tests/mutation-equivalents.txt"
 RUNNER = "tests/run-unit-tests.sh"
 SUFFIXES = (".cc", ".cpp", ".h")
 HOOKS = ".claude/hooks/"
+SCRIPTS = "scripts/"
+SCRIPT_TESTS = (["node", "--test", "scripts/tests/*.test.mjs"],)
 # Run in this order; the first failure settles the verdict, so the rest are skipped.
-HOOK_TESTS = (
-    ["node", "--test", ".claude/hooks/tests/*.test.mjs"],
-    ["node", "--test", "scripts/tests/*.test.mjs"],
-)
+HOOK_TESTS = (["node", "--test", ".claude/hooks/tests/*.test.mjs"], *SCRIPT_TESTS)
 
 # The fields of one entry in the equivalents file, in the order they are
 # printed. `line` is informational: the key is the file, the nearest non-blank
@@ -122,8 +126,23 @@ def is_hook(path):
     return path.startswith(HOOKS) and path.endswith(".mjs") and not path.startswith(HOOKS + "tests/")
 
 
+def is_script(path):
+    """True for a repository script in scripts/, not one of its tests."""
+    return path.startswith(SCRIPTS) and path.endswith(".mjs") and not path.startswith(SCRIPTS + "tests/")
+
+
+def is_js(path):
+    """True for a file that gets the JavaScript edits."""
+    return is_hook(path) or is_script(path)
+
+
+def js_tests(paths):
+    """The commands that judge a change to these JavaScript files."""
+    return HOOK_TESTS if any(map(is_hook, paths)) else SCRIPT_TESTS
+
+
 def changed_lines(base, cwd=ROOT):
-    """Map each changed C++ file outside tests/, and each hook, to the set of its added lines."""
+    """Map each changed C++ file outside tests/, hook and script to the set of its added lines."""
     diff = git("diff", "--unified=0", "--no-color", "--no-ext-diff", f"{base}...HEAD", "--", cwd=cwd)
     changed = {}
     current = None
@@ -131,7 +150,7 @@ def changed_lines(base, cwd=ROOT):
         if line.startswith("+++ "):
             path = line[4:]
             current = path[2:] if path.startswith("b/") else None
-            if current and not is_hook(current) and (not current.endswith(SUFFIXES)
+            if current and not is_js(current) and (not current.endswith(SUFFIXES)
                                                      or current.startswith("tests/")):
                 current = None
         elif line.startswith("@@") and current:
@@ -261,7 +280,7 @@ def closing_paren(masked, start):
 
 
 def js_line_mutants(text):
-    """Every mutated version of one line of a hook script."""
+    """Every mutated version of one line of a hook or repository script."""
     stripped = text.strip()
     if not stripped or stripped.startswith(("//", "/*", "*")):
         return []
@@ -306,7 +325,7 @@ def js_line_mutants(text):
 
 def mutants_for(path, lines, root=ROOT):
     source = (Path(root) / path).read_text().splitlines()
-    generate = js_line_mutants if is_hook(path) else line_mutants
+    generate = js_line_mutants if is_js(path) else line_mutants
     mutants = []
     for number in sorted(lines):
         if number > len(source):
@@ -385,16 +404,16 @@ def run_tests(copy, build, timeout, cxx):
     return "failed" if binary.exists() else "unbuilt"
 
 
-def run_hook_tests(copy, timeout, file=None):
-    """Return "passed", "failed" or "unbuilt" for the hook and script tests in `copy`.
+def run_node_tests(copy, timeout, commands, file=None):
+    """Return "passed", "failed" or "unbuilt" for the node test `commands` in `copy`.
 
-    With `file`, a hook `node --check` rejects is "unbuilt" and not counted.
-    `timeout` limits all the commands in HOOK_TESTS together, not each one.
+    With `file`, a mutant of it that `node --check` rejects is "unbuilt" and not
+    counted. `timeout` limits all the commands together, not each one.
     """
     if file is not None and subprocess.run(["node", "--check", file], cwd=copy, capture_output=True).returncode:
         return "unbuilt"
     deadline = None if timeout is None else time.monotonic() + timeout
-    for command in HOOK_TESTS:
+    for command in commands:
         left = None if deadline is None else max(0, deadline - time.monotonic())
         try:
             result = subprocess.run(command, cwd=copy, capture_output=True, timeout=left)
@@ -408,7 +427,7 @@ def run_hook_tests(copy, timeout, file=None):
 def judge(copies, mutants, timeouts, cxx, deadline=None):
     """Return (survivors, counts), running one mutant per free copy.
 
-    `timeouts` maps "c++" and "hook" to the time limit of one test run.
+    `timeouts` maps "c++" and "js" to the time limit of one test run.
 
     `counts` maps "caught", "skipped" and "unrun" to how many mutants ended
     that way. A mutant not started by `deadline` (a time.monotonic() value)
@@ -431,8 +450,8 @@ def judge(copies, mutants, timeouts, cxx, deadline=None):
             indent = lines[index][:len(lines[index]) - len(lines[index].lstrip())]
             lines[index] = indent + mutant.mutant
             target.write_bytes("\n".join(lines).encode())
-            if is_hook(mutant.file):
-                outcome = run_hook_tests(copy, timeouts["hook"], mutant.file)
+            if is_js(mutant.file):
+                outcome = run_node_tests(copy, timeouts["js"], js_tests([mutant.file]), mutant.file)
             else:
                 outcome = run_tests(copy, Path(copy) / ".mutation-build", timeouts["c++"], cxx)
             return mutant, {"passed": "survived", "failed": "caught", "unbuilt": "skipped"}[outcome]
@@ -463,14 +482,14 @@ def print_entry(mutant):
 def run(base, jobs, cxx, list_only=False, root=ROOT, budget_minutes=None):
     equivalents = read_equivalents()
     changed = changed_lines(base, cwd=root)
-    hooks = sorted(path for path in changed if is_hook(path))
-    if hooks and shutil.which("node") is None:
-        for path in hooks:
+    js = sorted(path for path in changed if is_js(path))
+    if js and shutil.which("node") is None:
+        for path in js:
             print(f"skip {path}: node is not installed")
             del changed[path]
-        hooks = []
+        js = []
     if not changed:
-        print("No changed C++ or hook lines outside tests/; nothing to mutate.")
+        print("No changed C++, hook or script lines outside tests/; nothing to mutate.")
         return 0
     with tempfile.TemporaryDirectory(prefix="exult-mutants-") as scratch:
         copies = []
@@ -479,18 +498,20 @@ def run(base, jobs, cxx, list_only=False, root=ROOT, budget_minutes=None):
             copy_tree(root, copy)
             copies.append(copy)
         timeouts = {}
-        in_build = set(hooks)
-        if len(hooks) < len(changed):
+        in_build = set(js)
+        if len(js) < len(changed):
             started = time.monotonic()
             if run_tests(copies[0], copies[0] / ".mutation-build", None, cxx) != "passed":
                 raise Unjudgeable(f"the unmutated unit tests fail; run {RUNNER} and fix them first")
             timeouts["c++"] = 3 * (time.monotonic() - started) + 60
             in_build |= built_files(copies[0] / ".mutation-build", copies[0])
-        if hooks:
+        if js:
+            commands = js_tests(js)
             started = time.monotonic()
-            if run_hook_tests(copies[0], None) != "passed":
-                raise Unjudgeable(f"the unmutated hook tests fail; run {' && '.join(map(' '.join, HOOK_TESTS))} and fix them first")
-            timeouts["hook"] = 3 * (time.monotonic() - started) + 60
+            if run_node_tests(copies[0], None, commands) != "passed":
+                names = " && ".join(map(" ".join, commands))
+                raise Unjudgeable(f"the unmutated node tests fail; run {names} and fix them first")
+            timeouts["js"] = 3 * (time.monotonic() - started) + 60
         mutants = []
         for path in sorted(changed):
             if path not in in_build:
