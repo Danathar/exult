@@ -94,9 +94,24 @@ test('gh api: a write outside repos/Danathar/exult is judged', () => {
         'gh api -X POST repos/{owner}/{repo}/issues -f title=x',
         'gh api -X POST "repos/$GH_REPO/issues" -f title=x',
         'gh api -X POST user/repos -f name=x',
+        'gh api -X POST orgs/repos/Danathar/exult/issues -f title=x',
         'gh api -X PUT /repos/exult/exult/pulls/3/merge',
         'gh api graphql -f query="mutation { addComment(input: {}) { clientMutationId } }"',
         'gh api graphql --input query.json',
+        // Attached and long spellings of the body flags also make gh send a POST.
+        'gh api repos/exult/exult/issues -ftitle=x',
+        'gh api repos/exult/exult/issues/5/comments -Fbody=@note.md',
+        'gh api repos/exult/exult/issues --field title=x',
+        'gh api repos/exult/exult/issues --field=title=x',
+        'gh api repos/exult/exult/issues --raw-field=title=x',
+        'gh api repos/exult/exult/issues --input=body.json',
+        // A GraphQL query that cannot be read here may be a mutation.
+        'gh api graphql --input=query.json',
+        'gh api graphql --input query.json -f query="query { viewer { login } }"',
+        'gh api graphql --input=query.json -f query="query { viewer { login } }"',
+        'gh api graphql -F query=@query.graphql',
+        'gh api graphql -f query="$QUERY"',
+        'gh api graphql -F owner=x',
     ]) {
         assert.ok(wfFlags(cmd).length > 0, `workflow: ${cmd}`);
         assert.ok(mdFlags(cmd + '\n').length > 0, `markdown: ${cmd}`);
@@ -120,6 +135,28 @@ test('gh api: reads, and writes to repos/Danathar/exult, pass', () => {
         assert.deepEqual(mdFlags(cmd + '\n'), [], `markdown: ${cmd}`);
     }
     assert.deepEqual(wfFlags('gh api -X POST "repos/${{ github.repository }}/issues" -f title=x'), []);
+    // Unquoted, the expression's spaces do not split the endpoint.
+    assert.deepEqual(wfFlags('gh api -X POST repos/${{ github.repository }}/issues -f title=x'), []);
+});
+
+test('gh api: a flag value is not taken for the endpoint', () => {
+    for (const flag of ['-H', '--header', '--hostname', '-q', '--jq', '-t', '--template', '--cache', '-p', '--preview', '-f', '--field']) {
+        const ok = `gh api -X POST ${flag} value repos/Danathar/exult/issues`;
+        assert.deepEqual(wfFlags(ok), [], ok);
+        // Nor does the value hide an endpoint in another repository.
+        const bad = `gh api -X POST ${flag} repos/Danathar/exult/issues repos/exult/exult/issues`;
+        assert.equal(wfFlags(bad).length, 1, bad);
+    }
+    // An escaped quote does not end a double-quoted value.
+    assert.deepEqual(wfFlags('gh api -f "body=say \\"hi; there\\"" repos/Danathar/exult/issues'), []);
+});
+
+test('gh scope: a later command\'s --repo does not cover an earlier command', () => {
+    const cmd = 'gh pr create --title t && gh pr merge 3 --repo Danathar/exult';
+    for (const v of [wfFlags(cmd), mdFlags(cmd + '\n')]) {
+        assert.equal(v.length, 1, v.join('|'));
+        assert.match(v[0], /"gh pr create"/);
+    }
 });
 
 test('gh api: each call on a line is judged on its own endpoint', () => {
@@ -134,6 +171,7 @@ test('gh issue transfer: the destination repository is judged', () => {
         'gh issue transfer 5 exult/exult --repo Danathar/exult',
         'gh issue transfer --repo Danathar/exult 5 exult/exult',
         'gh -R Danathar/exult issue transfer 5 octocat/other-repo',
+        'gh --repo Danathar/exult issue transfer 5 octocat/other-repo',
         'gh issue transfer 5 --repo Danathar/exult',
     ]) {
         assert.ok(wfFlags(cmd).length > 0, `workflow: ${cmd}`);
