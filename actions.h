@@ -455,7 +455,7 @@ public:
 
 class Group_actor_action : public Actor_action {
 private:
-	std::vector<Actor_action*> actions;          // Actions to execute together
+	std::vector<Actor_action*> actions;          // Actions to execute together (null once finished)
 	int                        max_delay = 0;    // Use max delay of all actions
 
 public:

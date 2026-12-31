@@ -1066,23 +1066,25 @@ int Play_sfx_actor_action::handle_event(Actor* actor) {
  */
 
 int Group_actor_action::handle_event(Actor* actor) {
-	max_delay        = 0;
-	bool any_deleted = false;
+	max_delay = 0;
 
-	// Execute all actions in the same frame tick
-	for (auto* act : actions) {
-		bool deleted = false;
-		int  delay   = act->handle_event_safely(actor, deleted);
+	// Execute all unfinished actions in the same frame tick
+	for (auto*& act : actions) {
+		if (!act) {
+			continue;    // Finished on an earlier tick.
+		}
+		bool      deleted = false;
+		const int delay   = act->handle_event_safely(actor, deleted);
 		if (deleted) {
-			any_deleted = true;
+			return 0;    // The whole group is gone, so don't touch it.
+		}
+		if (!delay) {
+			// Done. Running it again would, for example, repeat its sound.
+			delete act;
+			act = nullptr;
 		} else if (delay > max_delay) {
 			max_delay = delay;
 		}
-	}
-
-	// If any action requested deletion, we're gone too
-	if (any_deleted) {
-		return 0;
 	}
 
 	return max_delay;
@@ -1090,6 +1092,8 @@ int Group_actor_action::handle_event(Actor* actor) {
 
 void Group_actor_action::stop(Actor* actor) {
 	for (auto* act : actions) {
-		act->stop(actor);
+		if (act) {
+			act->stop(actor);
+		}
 	}
 }
