@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import {
     checkAll,
     checkCodeowners,
+    checkFileRules,
     checkRiskTiers,
     checkWorkflows,
     classify,
@@ -162,6 +163,12 @@ test('repo-target: direction file without the literal fails', () => {
     const v = run({ '.github/copilot-instructions.md': 'Be nice. AGENTS.md\n' });
     assert.equal(v.length, 1);
     assert.match(v[0], /copilot-instructions\.md.*--repo Danathar\/exult/);
+});
+
+test('repo-target: a direction file outside the scanned Markdown is scanned too', () => {
+    const v = run({ '.cursor/rules/exult.mdc': `${GOOD_AGENTS}gh pr close 1\n` });
+    assert.equal(v.length, 1, v.join('|'));
+    assert.match(v[0], /^\.cursor\/rules\/exult\.mdc:2: "gh pr close" without/);
 });
 
 test('repo-target: unscoped gh write command fails, with line number', () => {
@@ -449,6 +456,9 @@ test('workflows: top-level write permissions are rejected', () => {
     const v = run({ '.github/workflows/a.yml': scoped });
     assert.equal(v.length, 1);
     assert.match(v[0], /a\.yml:6: top-level permissions grant write/);
+    // A blank line does not end the block.
+    const spaced = GOOD_WF.replace('contents: read', 'contents: read\n\n  issues: write');
+    assert.match(run({ '.github/workflows/a.yml': spaced }).join('\n'), /a\.yml:7: top-level permissions grant write/);
     const readAll = GOOD_WF.replace('permissions:\n  contents: read', 'permissions: read-all');
     assert.deepEqual(run({ '.github/workflows/a.yml': readAll }), []);
     const empty = GOOD_WF.replace('permissions:\n  contents: read', 'permissions: {}');
@@ -471,6 +481,13 @@ test('workflows: event expressions in run scripts are rejected, env use is not',
     assert.equal(vb.length, 1);
     assert.match(vb[0], /a\.yml:14:/);
 
+    const spaced = GOOD_WF + '      - run: |\n          echo ok\n\n          echo "${{ github.head_ref }}"\n';
+    assert.match(run({ '.github/workflows/a.yml': spaced }).join('\n'), /a\.yml:14:/, 'a blank line does not end the script');
+
+    // A key after the script is not part of it.
+    const after = GOOD_WF + '      - name: n\n        run: echo "$TITLE"\n        env:\n          TITLE: ${{ github.event.issue.title }}\n';
+    assert.deepEqual(run({ '.github/workflows/a.yml': after }), []);
+
     const viaEnv =
         GOOD_WF +
         '      - env:\n          TITLE: ${{ github.event.issue.title }}\n        run: echo "$TITLE"\n';
@@ -485,6 +502,23 @@ test('workflows: event expressions in run scripts are rejected, env use is not',
 test('risk tiers: matching table and JSON pass', () => {
     assert.deepEqual(checkRiskTiers(RISK_FIXTURE, TABLE), []);
     assert.deepEqual(run({}, { risk: true }), []);
+});
+
+test('risk tiers: checkAll reports drift between risk-config.json and the table', () => {
+    const cfg = JSON.parse(RISK);
+    cfg.tiers[0].paths.push('no/such/path');
+    const v = run({ 'risk-config.json': JSON.stringify(cfg) });
+    assert.ok(v.some((x) => /"no\/such\/path" is in risk-config\.json but not in the table/.test(x)), v.join('|'));
+});
+
+test('risk tiers: the highest matching tier wins whatever order the tiers are listed in', () => {
+    const tiers = [
+        { tier: 1, paths: ['**'], review: 'ci' },
+        { tier: 3, paths: ['COPYING'], review: 'owner' },
+    ];
+    for (const order of [tiers, [...tiers].reverse()]) {
+        assert.equal(classify({ default_tier: 1, tiers: order }, 'COPYING').tier, 3);
+    }
 });
 
 test('risk tiers: a path only in the JSON is reported', () => {
@@ -669,6 +703,37 @@ test('agent-guardrails: a commented-out rule does not count', () => {
     assert.match(v.join('\n'), /pin the repository/);
 });
 
+test('file rules: each rule kind reports its violation and passes when met', () => {
+    const rule = { pattern: '^use', why: 'WHY' };
+    const kinds = {
+        required: { rule, ok: 'use\n', bad: ['other\n', '# use\n'] },
+        forbidden: { rule, ok: 'other\n  # use\n', bad: ['other\nuse\n'] },
+        // The guard has to come first; neither half may be missing.
+        everyAfter: { rule: { ...rule, after: '^guard' }, ok: 'guard\nuse\nuse\n', bad: ['use\nguard\n', 'use\nguard\nuse\n', 'use\n', 'guard\n'] },
+        followedWithin: { rule: { ...rule, expect: '^check', within: 2 }, ok: 'use\nx\ncheck\n', bad: ['use\nx\nx\ncheck\n', 'check\nuse\n', 'x\n'] },
+    };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-policies-rules-'));
+    const check = (kind, text) => {
+        fs.writeFileSync(path.join(dir, 'f'), text);
+        return checkFileRules(dir, { files: [{ path: 'f', [kind]: [kinds[kind].rule] }] }, 'p');
+    };
+    try {
+        for (const [kind, { ok, bad }] of Object.entries(kinds)) {
+            assert.deepEqual(check(kind, ok), [], `${kind}: ${JSON.stringify(ok)}`);
+            for (const text of bad) {
+                const v = check(kind, text);
+                assert.equal(v.length, 1, `${kind}: ${JSON.stringify(text)}: ${v.join('|')}`);
+                assert.match(v[0], /^f(:\d+)?: WHY/);
+            }
+        }
+        assert.match(check('forbidden', 'other\nuse\n')[0], /^f:2: /);
+        assert.match(check('everyAfter', 'use\nguard\n')[0], /^f:1: /);
+        assert.match(check('followedWithin', 'check\nuse\n')[0], /^f:2: /);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 // ---- game-data
 
 test('game-data: original game layout and savegames fail, case-insensitively', () => {
@@ -767,6 +832,10 @@ test('codeowners: a dropped entry, a wrong owner and a catch-all fail', () => {
     const without = (line) => CODEOWNERS.split('\n').filter((l) => !l.startsWith(line)).join('\n');
     assert.match(checkCodeowners(config, without('/COPYING'), '@Danathar').join('\n'), /owner path "COPYING" needs an entry "\/COPYING @Danathar"/);
     assert.match(checkCodeowners(config, without('/.github/'), '@Danathar').join('\n'), /owner path "\.github\/rulesets\/\*\*" needs an entry "\/\.github\/rulesets\/ @Danathar"/);
+    // An entry for another directory, or one that only shares a prefix, does not cover it.
+    for (const entry of ['/docs/ @Danathar', '/COPY @Danathar']) {
+        assert.match(checkCodeowners({ ...config, tiers: [], owner_paths: ['COPYING'] }, `${entry}\n`, '@Danathar').join('\n'), /owner path "COPYING" needs an entry/, entry);
+    }
     // A hive-reviewed Tier 3 path needs no entry of its own.
     assert.deepEqual(checkCodeowners(config, without('/policies/'), '@Danathar'), []);
     assert.deepEqual(checkCodeowners(config, without('*.mk'), '@Danathar'), []);
