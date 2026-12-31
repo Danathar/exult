@@ -28,6 +28,12 @@ TEST(monster_equipment_quantity_zero_creates_nothing) {
 	CHECK_EQ(elem.get_random_quantity(), 0);
 }
 
+TEST(monster_equipment_quantity_one_creates_one) {
+	Equip_element elem;
+	elem.set(644, 100, 1);
+	CHECK_EQ(elem.get_random_quantity(), 1);
+}
+
 TEST(monster_equipment_quantity_is_between_one_and_the_maximum) {
 	Equip_element elem;
 	elem.set(644, 100, 3);
