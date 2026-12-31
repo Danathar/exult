@@ -152,6 +152,22 @@ run_effects() {
 
 run_effects "$build"
 
+# The action test does the same for the grouped actions of actions.cc
+# (tests/actions).
+# run_actions DIR [FLAG...]: build the action test into DIR with FLAG... and run it.
+run_actions() {
+	local dir=$1
+	shift
+	echo "== Grouped actions test =="
+	mkdir -p "$dir"
+	awk '/^([^ \t\/].*)?(Actor_action::handle_event_safely|(Group|Sequence|Object_animate|Play_sfx)_actor_action::)/ && !/;/ {copy = 1} copy {print} copy && (/^}/ || /^\t.*\{\}$/) {copy = 0}' \
+		"$root/actions.cc" >"$dir/actions_under_test.inc"
+	"$cxx" "${scalefx_flags[@]}" "$@" -I"$dir" "${includes[@]}" "$root/tests/actions/test_actions.cc" -o "$dir/test-actions"
+	"$dir/test-actions"
+}
+
+run_actions "$build"
+
 if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	echo "== Second pass: AddressSanitizer and UndefinedBehaviorSanitizer =="
 	# Leaks are not checked yet: the leak count is not known. abort_on_error and
@@ -163,4 +179,5 @@ if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	run_scalefx "$build-asan" "${sanitize_flags[@]}"
 	run_tqueue "$build-asan" "${sanitize_flags[@]}"
 	run_effects "$build-asan" "${sanitize_flags[@]}"
+	run_actions "$build-asan" "${sanitize_flags[@]}"
 fi
