@@ -68,11 +68,16 @@ class ChangedLines(unittest.TestCase):
         self.repo.commit({"a.cc": "one\nthree\n"})
         self.assertEqual(mc.changed_lines("start", cwd=self.repo.path), {})
 
-    def test_hooks_count_but_not_their_tests_or_other_scripts(self):
+    def test_hooks_count_but_not_their_tests_or_other_javascript(self):
         git(self.repo.path, "branch", "start")
         self.repo.commit({".claude/hooks/guard.mjs": "a\nb\n", ".claude/hooks/tests/guard.test.mjs": "t\n",
-                          "scripts/tool.mjs": "s\n"})
+                          "tools/tool.mjs": "s\n"})
         self.assertEqual(mc.changed_lines("start", cwd=self.repo.path), {".claude/hooks/guard.mjs": {1, 2}})
+
+    def test_scripts_count_but_not_their_tests(self):
+        git(self.repo.path, "branch", "start")
+        self.repo.commit({"scripts/check.mjs": "a\nb\n", "scripts/tests/check.test.mjs": "t\n"})
+        self.assertEqual(mc.changed_lines("start", cwd=self.repo.path), {"scripts/check.mjs": {1, 2}})
 
     def test_unknown_base_cannot_be_judged(self):
         with self.assertRaises(mc.Unjudgeable):
@@ -408,24 +413,24 @@ class HookRun(unittest.TestCase):
         self.addCleanup(self.repo.close)
         git(self.repo.path, "branch", "start")
         self.repo.commit({self.HOOK: "export function f(a) {\n    return a === 1;\n}\n"})
-        self.saved = (mc.run_tests, mc.run_hook_tests, mc.EQUIVALENTS)
+        self.saved = (mc.run_tests, mc.run_node_tests, mc.EQUIVALENTS)
         self.addCleanup(self.restore)
         mc.EQUIVALENTS = self.repo.path / "eq.txt"
         self.cpp_calls = []
         mc.run_tests = lambda *args: self.cpp_calls.append(args) or "passed"
 
     def restore(self):
-        mc.run_tests, mc.run_hook_tests, mc.EQUIVALENTS = self.saved
+        mc.run_tests, mc.run_node_tests, mc.EQUIVALENTS = self.saved
 
     def stub(self, verdict):
         calls = []
 
-        def run_hook_tests(copy, timeout, file=None):
+        def run_node_tests(copy, timeout, commands, file=None):
             text = (Path(copy) / self.HOOK).read_text()
             calls.append(text)
             return "passed" if len(calls) == 1 else verdict(text)
 
-        mc.run_hook_tests = run_hook_tests
+        mc.run_node_tests = run_node_tests
         return calls
 
     def run_quiet(self, node="/usr/bin/node"):
@@ -455,8 +460,35 @@ class HookRun(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+class ScriptRun(unittest.TestCase):
+    """run() over a changed repository script, with the node tests replaced by a stub."""
+
+    def test_changed_script_line_is_judged_by_the_script_tests_only(self):
+        repo = Repo({"scripts/check.mjs": "export function f(a) {\n    return a;\n}\n",
+                     "scripts/tests/check.test.mjs": "t\n"})
+        self.addCleanup(repo.close)
+        git(repo.path, "branch", "start")
+        repo.commit({"scripts/check.mjs": "export function f(a) {\n    return a === 1;\n}\n",
+                     "scripts/tests/check.test.mjs": "a === 1;\n"})
+        calls = []
+
+        def run_node_tests(copy, timeout, commands, file=None):
+            calls.append((commands, file))
+            return "passed"
+
+        with mock.patch.object(mc, "run_node_tests", run_node_tests), \
+                mock.patch.object(mc, "EQUIVALENTS", repo.path / "eq.txt"), \
+                mock.patch.object(mc.shutil, "which", lambda name: "/usr/bin/node"), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = mc.run("start", 1, "c++", root=repo.path)
+        self.assertEqual(code, 1)
+        self.assertIn("1 mutants in 1 file(s)", out.getvalue())
+        self.assertIn("file: scripts/check.mjs\nline: 2\n", out.getvalue())
+        self.assertEqual(calls, [(mc.SCRIPT_TESTS, None), (mc.SCRIPT_TESTS, "scripts/check.mjs")])
+
+
 class HookTests(unittest.TestCase):
-    """run_hook_tests(), with the node commands replaced by a stub."""
+    """run_node_tests() with the hook commands, the node commands replaced by a stub."""
 
     def run_with(self, *outcomes, timeout=100, clock=None):
         """Return (verdict, calls); each outcome is an exit status or an exception."""
@@ -473,7 +505,7 @@ class HookTests(unittest.TestCase):
         ticks = iter(clock or [0, 0, 0])
         with mock.patch.object(mc.subprocess, "run", fake_run), \
                 mock.patch.object(mc.time, "monotonic", lambda: next(ticks)):
-            return mc.run_hook_tests("copy", timeout), calls
+            return mc.run_node_tests("copy", timeout, mc.HOOK_TESTS), calls
 
     def test_passes_only_after_every_command_passed(self):
         verdict, calls = self.run_with(0, 0)

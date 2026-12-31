@@ -119,8 +119,10 @@ unit build never sees are skipped. Changed lines of the Claude Code hooks in
 `.claude/hooks/*.mjs` get JavaScript edits (`===` flipped, a string dropped
 from an array, an `if` forced, a `return block(...)` dropped) and run
 `node --test '.claude/hooks/tests/*.test.mjs'` instead, then
-`node --test 'scripts/tests/*.test.mjs'` unless the first already failed;
-without `node` they are skipped. It works on temporary copies and
+`node --test 'scripts/tests/*.test.mjs'` unless the first already failed.
+Changed lines of the repository's own `scripts/*.mjs` (outside
+`scripts/tests/`) get the same edits and run only the script tests. Without
+`node` hooks and scripts are skipped. It works on temporary copies and
 never edits the checkout.
 
 ```sh
