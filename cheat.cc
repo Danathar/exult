@@ -1588,11 +1588,20 @@ void Cheat::set_grabbed_actor(Actor* actor) const {
 }
 
 void Cheat::clear_this_grabbed_actor(Actor* actor) const {
-	if (!enabled || !cscreen) {
+	// Not limited to enabled cheats: they may be turned on again later.
+	if (!cscreen) {
 		return;
 	}
 
 	cscreen->ClearThisGrabbedActor(actor);
+}
+
+void Cheat::clear_grabbed_actor() const {
+	if (!cscreen) {
+		return;
+	}
+
+	cscreen->SetGrabbedActor(nullptr);
 }
 
 void Cheat::toggle_number_npcs() {

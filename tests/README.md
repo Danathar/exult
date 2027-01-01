@@ -25,6 +25,8 @@ while followed, the looping sound and its stop, and lightning after a flash is c
 `tests/actions/test_actions.cc` does the same with the grouped actions of `actions.cc`, to
 check that a finished action in a group does not run again and that a group may be deleted
 by one of its own actions.
+`tests/cheat/test_grabbed_actor.cc` does the same with the cheat screen's remembered
+actor, to check that clearing the world and removing a monster forget it.
 
 ```sh
 tests/run-unit-tests.sh                 # g++
