@@ -37,8 +37,9 @@ The script runs the tests, the ScaleFX test included, twice: the plain build, th
 same tests built with AddressSanitizer and
 UndefinedBehaviorSanitizer (`-fsanitize=address,undefined`,
 `-fno-sanitize-recover=undefined`) in `<build dir>-asan`, so an out-of-bounds read or
-use-after-free that the plain build survives by luck fails the run. Leak checking is
-off (`detect_leaks=0`). `COVERAGE=1` and `SANITIZE=0` skip the second pass; the
+use-after-free that the plain build survives by luck fails the run. So does a leak
+(memory still allocated at exit that nothing points to); where the leak checker cannot
+run, for example under a debugger, set `ASAN_OPTIONS=detect_leaks=0`. `COVERAGE=1` and `SANITIZE=0` skip the second pass; the
 mutation check sets `SANITIZE=0` because it rebuilds once per mutant.
 
 The build goes to `${TMPDIR:-/tmp}/exult-unit-tests` unless `BUILD_DIR` is set.
@@ -67,7 +68,9 @@ with `--disable-exult --enable-compiler`, then only the needed targets), then:
   a missing data file and an unreadable data file each exit 1 with a message), and
   `smooth` and `mockup` on their sample images (malformed `smooth` config sections, CRLF
   line endings, a plugin without `init_plugin`; a `mockup` colour with no chunk number).
-  `smooth` and `mockup` need SDL3_image; without it their checks are skipped with a warning.
+  `smooth` and `mockup` need SDL3_image, and `ipack` needs libpng and SDL; when `configure`
+  does not find them those checks are skipped with a warning. A tool that `configure`
+  includes but that does not compile fails the run.
 
 ```sh
 tests/e2e/run.sh                          # configure, build, test

@@ -81,26 +81,30 @@ else
 	shp2pcx="$build/tools/shp2pcx"
 	ucxt="$build/tools/ucxt/src/ucxt"
 	ucxt_gen="$build/tools/ucxt/data"
-	# ipack needs libpng and SDL; skip its checks if it cannot be built here.
+	# ipack needs libpng and SDL, smooth and mockup need SDL3_image. configure
+	# leaves a tool out when its library is missing, and only then are its checks
+	# skipped: a tool that configure includes but that does not compile fails here.
+	configured() { # automake conditional
+		grep -qxF "S[\"$1_TRUE\"]=\"\"" "$build/config.status"
+	}
 	ipack=""
-	if make -C "$build/shapes" -j"$jobs" libshapes.la && make -C "$build/imagewin" -j"$jobs" libimagewin.la \
-		&& make -C "$build/tools" -j"$jobs" ipack; then
+	if configured HAVE_PNG && configured HAVE_SDL; then
+		make -C "$build/shapes" -j"$jobs" libshapes.la
+		make -C "$build/imagewin" -j"$jobs" libimagewin.la
+		make -C "$build/tools" -j"$jobs" ipack
 		ipack="$build/tools/ipack"
 	else
-		echo "WARN - ipack could not be built; skipping the ipack checks" >&2
+		echo "WARN - configure found no libpng or SDL; skipping the ipack checks" >&2
 	fi
-	# smooth and mockup need SDL3_image; configure leaves them out without it.
 	smooth=""
-	if make -C "$build/tools/smooth" -j"$jobs"; then
-		smooth="$build/tools/smooth/smooth"
-	else
-		echo "WARN - smooth could not be built; skipping the smooth checks" >&2
-	fi
 	mockup=""
-	if make -C "$build/tools/mockup" -j"$jobs"; then
+	if configured HAVE_SDL_IMAGE; then
+		make -C "$build/tools/smooth" -j"$jobs"
+		smooth="$build/tools/smooth/smooth"
+		make -C "$build/tools/mockup" -j"$jobs"
 		mockup="$build/tools/mockup/mockup"
 	else
-		echo "WARN - mockup could not be built; skipping the mockup checks" >&2
+		echo "WARN - configure found no SDL3_image; skipping the smooth and mockup checks" >&2
 	fi
 fi
 

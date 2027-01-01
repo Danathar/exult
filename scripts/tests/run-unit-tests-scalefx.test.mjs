@@ -78,6 +78,7 @@ test('the ScaleFX test is built and run plain and with the sanitizers', () => {
     );
     const [, , asan, ubsan] = runs[1];
     assert.match(asan, /abort_on_error=1/);
+    assert.doesNotMatch(asan, /detect_leaks=0/, 'the sanitizer pass must also report leaks');
     assert.match(ubsan, /halt_on_error=1/);
 });
 

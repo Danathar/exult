@@ -11,9 +11,10 @@
 # Runs the tests twice: a plain build, then the same tests built with
 # AddressSanitizer and UndefinedBehaviorSanitizer in "$BUILD_DIR-asan", so an
 # out-of-bounds access or use-after-free that the plain build survives by luck
-# fails the run. Leak checking is off for now. The second pass is skipped when
-# SANITIZE=0 and for COVERAGE=1 runs (the coverage gate, which only measures
-# lines). The mutation check (tests/mutate_changed.py) sets SANITIZE=0 because it
+# fails the run. So does a leak: memory still allocated at exit that nothing
+# points to. The second pass is skipped when SANITIZE=0 and for COVERAGE=1 runs
+# (the coverage gate, which only measures lines). The mutation check
+# (tests/mutate_changed.py) sets SANITIZE=0 because it
 # rebuilds once per mutant.
 #
 # Exits non-zero if the build fails or any check fails.
@@ -170,9 +171,10 @@ run_actions "$build"
 
 if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	echo "== Second pass: AddressSanitizer and UndefinedBehaviorSanitizer =="
-	# Leaks are not checked yet: the leak count is not known. abort_on_error and
+	# Leak checking stays at the compiler's default, which is on for Linux; naming
+	# it here would abort the run where it is not supported. abort_on_error and
 	# halt_on_error make the first report fail the run.
-	export ASAN_OPTIONS="detect_leaks=0:abort_on_error=1${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
+	export ASAN_OPTIONS="abort_on_error=1${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
 	export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1${UBSAN_OPTIONS:+:$UBSAN_OPTIONS}"
 	sanitize_flags=(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 	build_and_run "$build-asan" "${sanitize_flags[@]}"

@@ -27,11 +27,13 @@ const char* get_text_msg(unsigned num) {
 namespace {
 	using Pair = StringsBase::stringString<0x401, 2>;
 	using Trio = StringsBase::stringString<0x401, 3>;
+	// The tests declare these objects static, as the game does. They keep their
+	// cached array until the program ends, so a local one would leak it.
 }    // namespace
 
 TEST(items_to_array_reference_stable_until_reload) {
 	g_throw = false;
-	Pair p;
+	static Pair p;
 	const auto& a = p.ToArray();
 	const auto& b = p.ToArray();
 	CHECK(&a == &b);
@@ -41,8 +43,8 @@ TEST(items_to_array_reference_stable_until_reload) {
 
 TEST(items_to_array_survives_failed_reload) {
 	g_throw = false;
-	Pair p;
-	Trio t;
+	static Pair p;
+	static Trio t;
 	const auto& pa = p.ToArray();
 	const auto& ta = t.ToArray();
 	++g_load_counter;
