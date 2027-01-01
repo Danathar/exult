@@ -68,7 +68,9 @@ with `--disable-exult --enable-compiler`, then only the needed targets), then:
   a missing data file and an unreadable data file each exit 1 with a message), and
   `smooth` and `mockup` on their sample images (malformed `smooth` config sections, CRLF
   line endings, a plugin without `init_plugin`; a `mockup` colour with no chunk number).
-  `smooth` and `mockup` need SDL3_image; without it their checks are skipped with a warning.
+  `smooth` and `mockup` need SDL3_image, and `ipack` needs libpng and SDL; when `configure`
+  does not find them those checks are skipped with a warning. A tool that `configure`
+  includes but that does not compile fails the run.
 
 ```sh
 tests/e2e/run.sh                          # configure, build, test
