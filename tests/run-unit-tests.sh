@@ -169,6 +169,25 @@ run_actions() {
 
 run_actions "$build"
 
+# The grabbed actor test does the same for the cheat screen's remembered actor
+# and the places that must forget it (tests/cheat).
+# run_grabbed DIR [FLAG...]: build the grabbed actor test into DIR with FLAG... and run it.
+run_grabbed() {
+	local dir=$1
+	shift
+	echo "== Cheat screen grabbed actor test =="
+	mkdir -p "$dir"
+	# The member and its two methods, from inside class CheatScreen.
+	awk '/^\tActor\* +grabbed = nullptr;/ {print} /^\tvoid (Set|ClearThis)GrabbedActor\(/ {copy = 1} copy {print} copy && /^\t}/ {copy = 0}' \
+		"$root/cheat_screen.h" >"$dir/cheat_screen_under_test.inc"
+	awk '/^void (Cheat::(set_grabbed|clear_this_grabbed|clear_grabbed)_actor|Game_window::clear_world|Npc_actor::remove_this)\(/ {copy = 1} copy {print} copy && /^}/ {copy = 0}' \
+		"$root/cheat.cc" "$root/gamewin.cc" "$root/actors.cc" >"$dir/grabbed_actor_under_test.inc"
+	"$cxx" "${scalefx_flags[@]}" "$@" -I"$dir" "${includes[@]}" "$root/tests/cheat/test_grabbed_actor.cc" -o "$dir/test-grabbed"
+	"$dir/test-grabbed"
+}
+
+run_grabbed "$build"
+
 if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	echo "== Second pass: AddressSanitizer and UndefinedBehaviorSanitizer =="
 	# Leak checking stays at the compiler's default, which is on for Linux; naming
@@ -182,4 +201,5 @@ if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	run_tqueue "$build-asan" "${sanitize_flags[@]}"
 	run_effects "$build-asan" "${sanitize_flags[@]}"
 	run_actions "$build-asan" "${sanitize_flags[@]}"
+	run_grabbed "$build-asan" "${sanitize_flags[@]}"
 fi

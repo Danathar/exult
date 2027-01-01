@@ -5338,6 +5338,10 @@ void Npc_actor::remove_this(Game_object_shared* keep    // Non-null to not delet
 	Map_chunk*         olist = get_chunk();
 	Game_object_shared keep_this;
 	Actor::remove_this(&keep_this);    // Remove, but don't ever delete an NPC
+	if (!keep) {
+		// A monster without an NPC number is freed on return.
+		cheat.clear_this_grabbed_actor(this);
+	}
 	Npc_actor::switched_chunks(olist, nullptr);
 	set_invalid();
 	if (!keep && npc_num > 0) {    // Really going?

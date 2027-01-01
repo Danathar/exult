@@ -249,6 +249,8 @@ public:
 
 	void set_grabbed_actor(Actor* actor) const;
 	void clear_this_grabbed_actor(Actor* actor) const;
+	// Forget any grabbed actor, even while cheats are off.
+	void clear_grabbed_actor() const;
 
 	bool number_npcs() const {
 		return npc_numbers;

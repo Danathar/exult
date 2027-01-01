@@ -974,6 +974,7 @@ void Game_window::clear_world(bool restoremapedit) {
 	num_npcs1    = 0;
 	theft_cx = theft_cy = -1;
 	combat              = false;
+	cheat.clear_grabbed_actor();    // The cheat screen must not keep one.
 	npcs.resize(0);    // NPC's already deleted above.
 	bodies.resize(0);
 	moving_barge       = nullptr;    // Get out of barge mode.
