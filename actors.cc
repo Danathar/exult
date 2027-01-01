@@ -5340,8 +5340,12 @@ void Npc_actor::remove_this(Game_object_shared* keep    // Non-null to not delet
 	Actor::remove_this(&keep_this);    // Remove, but don't ever delete an NPC
 	Npc_actor::switched_chunks(olist, nullptr);
 	set_invalid();
-	if (!keep && npc_num > 0) {    // Really going?
-		unused = true;             // Mark unused if a numbered NPC.
+	if (!keep) {    // Really going?
+		// A monster may be freed after this, so the cheat screen must forget it.
+		cheat.clear_this_grabbed_actor(this);
+		if (npc_num > 0) {
+			unused = true;    // Mark unused if a numbered NPC.
+		}
 	}
 	if (keep) {
 		*keep = std::move(keep_this);

@@ -1580,7 +1580,8 @@ void Cheat::toggle_grab_actor() {
 }
 
 void Cheat::set_grabbed_actor(Actor* actor) const {
-	if (!enabled || !cscreen) {
+	// Forgetting (nullptr) works with cheats off too, so no stale pointer is left.
+	if (!cscreen || (actor && !enabled)) {
 		return;
 	}
 
@@ -1588,7 +1589,7 @@ void Cheat::set_grabbed_actor(Actor* actor) const {
 }
 
 void Cheat::clear_this_grabbed_actor(Actor* actor) const {
-	if (!enabled || !cscreen) {
+	if (!cscreen) {
 		return;
 	}
 

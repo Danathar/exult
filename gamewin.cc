@@ -950,6 +950,7 @@ void Game_window::clear_world(bool restoremapedit) {
 	npc_prox->clear();
 	clear_dirty();
 	Usecode_script::clear();    // Clear out all scheduled usecode.
+	cheat.set_grabbed_actor(nullptr);    // Actors are freed below.
 	// Most NPCs were deleted when the map is cleared; we have to deal with some
 	// stragglers.
 	for (auto& npc : npcs) {

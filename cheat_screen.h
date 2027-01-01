@@ -76,9 +76,9 @@ public:
 		grabbed = g;
 	}
 
-	void ClearThisGrabbedActor(Actor* g) const {
+	void ClearThisGrabbedActor(Actor* g) {
 		if (g == grabbed) {
-			g = nullptr;
+			grabbed = nullptr;
 		}
 	}
 
