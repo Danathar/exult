@@ -84,7 +84,8 @@ For every fork-added `.github/workflows/*.yml` (see "Scope"):
   repo-target.json above);
 - `run:` scripts contain no attacker-controlled expression such as
   `${{ github.event.issue.title }}`, `github.head_ref`, `github.ref`,
-  `toJSON(github)`, `toJSON(github.event)` or `inputs.*`; pass it
+  `toJSON(github)`, `toJSON(github.event)` or `inputs.*`, also inside a
+  function such as `format()` or over several lines; pass it
   through `env:` and read `"$VAR"`. Numbers, SHAs and
   `github.event.repository.name` are allowed.
 
