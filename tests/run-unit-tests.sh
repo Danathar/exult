@@ -220,6 +220,29 @@ run_sleep() {
 
 run_sleep "$build"
 
+# The area view tests do the same for the state of a UI_display_area view left
+# on another map, and for where the intrinsic paints (tests/view).
+# run_area_view DIR [FLAG...]: build the area view tests into DIR with FLAG... and run them.
+run_area_view() {
+	local dir=$1
+	shift
+	echo "== Area view test =="
+	mkdir -p "$dir"
+	# The member and can_save(), from inside class Game_window.
+	awk '/^\tbool +area_view_other_map =/ {print} /^\tbool can_save\(/ {copy = 1} copy {print} copy && /^\t}/ {copy = 0}' \
+		"$root/gamewin.h" >"$dir/area_view_members_under_test.inc"
+	awk '/^(void|bool) (Game_window::((begin|end)_area_view|write_map|lose_focus)|Barge_object::step)\(/ {copy = 1} copy {print} copy && /^}/ {copy = 0}' \
+		"$root/gamewin.cc" "$root/objs/barge.cc" >"$dir/area_view_under_test.inc"
+	"$cxx" "${scalefx_flags[@]}" "$@" -I"$dir" "${includes[@]}" "$root/tests/view/test_area_view.cc" -o "$dir/test-area-view"
+	"$dir/test-area-view"
+	awk '/^USECODE_INTRINSIC\(display_area\)/ {copy = 1} copy {print} copy && /^}/ {copy = 0}' \
+		"$root/usecode/intrinsics.cc" >"$dir/display_area_under_test.inc"
+	"$cxx" "${scalefx_flags[@]}" "$@" -I"$dir" "${includes[@]}" "$root/tests/view/test_display_area.cc" -o "$dir/test-display-area"
+	"$dir/test-display-area"
+}
+
+run_area_view "$build"
+
 if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	echo "== Second pass: AddressSanitizer and UndefinedBehaviorSanitizer =="
 	# Leak checking stays at the compiler's default, which is on for Linux; naming
@@ -236,4 +259,5 @@ if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	run_grabbed "$build-asan" "${sanitize_flags[@]}"
 	run_midi "$build-asan" "${sanitize_flags[@]}"
 	run_sleep "$build-asan" "${sanitize_flags[@]}"
+	run_area_view "$build-asan" "${sanitize_flags[@]}"
 fi

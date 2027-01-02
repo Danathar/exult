@@ -865,6 +865,10 @@ bool Barge_object::step(
 		bool       force     // Forces the step to happen.
 ) {
 	ignore_unused_variable_warning(frame);
+	// A moving barge ends a UI_display_area view first, so the step uses its own map's eggs.
+	if (gwin->get_moving_barge() == this) {
+		gwin->end_area_view();
+	}
 	if (!gathered) {    // Happens in SI with turtle.
 		gather();
 	}
