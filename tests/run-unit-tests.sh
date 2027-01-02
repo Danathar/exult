@@ -188,6 +188,38 @@ run_grabbed() {
 
 run_grabbed "$build"
 
+# The MIDI thread test does the same for the start of a threaded MIDI driver
+# (tests/midi).
+# run_midi DIR [FLAG...]: build the MIDI thread test into DIR with FLAG... and run it.
+run_midi() {
+	local dir=$1
+	shift
+	echo "== MIDI thread start test =="
+	mkdir -p "$dir"
+	awk '/^(int|void|sint32) +LowLevelMidiDriver::(peekComMessageType|sendComMessage|initThreadedSynth|threadMain_Static|threadMain)\(/ {copy = 1} copy {print} copy && /^}/ {copy = 0}' \
+		"$root/audio/midi_drivers/LowLevelMidiDriver.cpp" >"$dir/midi_thread_under_test.inc"
+	"$cxx" "${scalefx_flags[@]}" "$@" -pthread -I"$dir" "${includes[@]}" "$root/tests/midi/test_midi_thread_init.cc" -o "$dir/test-midi"
+	"$dir/test-midi"
+}
+
+run_midi "$build"
+
+# The sleep test does the same for the sleep schedule's turn in schedule.cc
+# (tests/sleep).
+# run_sleep DIR [FLAG...]: build the sleep test into DIR with FLAG... and run it.
+run_sleep() {
+	local dir=$1
+	shift
+	echo "== Sleep schedule test =="
+	mkdir -p "$dir"
+	awk '/^void Sleep_schedule::now_what\(/ {copy = 1} copy {print} copy && /^}/ {copy = 0}' \
+		"$root/schedule.cc" >"$dir/sleep_under_test.inc"
+	"$cxx" "${scalefx_flags[@]}" "$@" -I"$dir" "${includes[@]}" "$root/tests/sleep/test_sleep.cc" -o "$dir/test-sleep"
+	"$dir/test-sleep"
+}
+
+run_sleep "$build"
+
 if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	echo "== Second pass: AddressSanitizer and UndefinedBehaviorSanitizer =="
 	# Leak checking stays at the compiler's default, which is on for Linux; naming
@@ -202,4 +234,6 @@ if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	run_effects "$build-asan" "${sanitize_flags[@]}"
 	run_actions "$build-asan" "${sanitize_flags[@]}"
 	run_grabbed "$build-asan" "${sanitize_flags[@]}"
+	run_midi "$build-asan" "${sanitize_flags[@]}"
+	run_sleep "$build-asan" "${sanitize_flags[@]}"
 fi
