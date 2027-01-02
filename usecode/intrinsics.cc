@@ -1806,8 +1806,9 @@ USECODE_INTRINSIC(display_area) {
 	// display_area(tilepos[, flags[, size]]) - used for crystal balls.
 	// flags: 1 = no crystal ball overlay, 2 = don't wait for a click, 4 = use the full game area (size = [w, h]
 	// in tiles). Without flags it works as it always has.
-	// With flag 2 the view stays until UI_set_camera. A view of another map also ends when the Avatar walks or
-	// is moved (stop the Avatar first), when the party teleports, and when the game saves on its own.
+	// With flag 2 the normal view is shown and stays until UI_set_camera, so 1, 4 and size have no effect. A view
+	// of another map also ends when the Avatar walks or is moved (stop the Avatar first), when a moving barge
+	// steps, when the party teleports, on another display_area, and when the game saves on its own.
 	const int size = parms[0].get_array_size();
 	if (size >= 3) {
 		const int flags = parms.size() > 1 ? parms[1].get_int_value() : 0;

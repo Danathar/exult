@@ -19,9 +19,10 @@
 // UI_display_area with flag 2 leaves a view up, which may show another map.
 // Saving is refused while it does, and ending the view goes back to the
 // avatar's map and position. The saves the player did not ask for (a map save,
-// and a phone or tablet app going to the background) end the view first.
+// and a phone or tablet app going to the background) end the view first, and
+// so does a step of the moving barge.
 //
-// The code under test comes from gamewin.h and gamewin.cc;
+// The code under test comes from gamewin.h, gamewin.cc and objs/barge.cc;
 // tests/run-unit-tests.sh copies it into the *.inc files.
 
 #include <iostream>
@@ -34,8 +35,28 @@ using std::cout;
 using std::endl;
 using std::string;
 
+struct Actor;
+
+struct Map_chunk {
+	int eggs_checked = 0;
+
+	void activate_eggs(Actor*, int, int, int, int, int) {
+		++eggs_checked;
+	}
+
+	template <class... Args>
+	static bool is_blocked(Args&&...) {
+		return false;
+	}
+};
+
 struct Game_map {
-	int num;
+	int       num;
+	Map_chunk chunk{};
+
+	Map_chunk* get_chunk(int, int) {
+		return &chunk;
+	}
 
 	int get_num() const {
 		return num;
@@ -89,6 +110,10 @@ struct Time_queue {
 	void pause(int) {}
 };
 
+static Game_map* gmap = nullptr;    // The current map, as set_map() leaves it.
+
+class Barge_object;
+
 class Game_window {
 public:
 	Game_map               storage[2] = {{0}, {1}};
@@ -104,7 +129,18 @@ public:
 	bool                   saving_map = false;
 
 	void set_map(int num) {
-		map = &storage[num];
+		map  = &storage[num];
+		gmap = map;
+	}
+
+	Barge_object* moving_barge = nullptr;
+
+	Barge_object* get_moving_barge() {
+		return moving_barge;
+	}
+
+	Actor* get_main_actor() {
+		return main_actor;
 	}
 
 	void center_view(int tile) {
@@ -128,6 +164,55 @@ public:
 
 // lose_focus() saves only in the phone and tablet builds.
 #define ANDROID 1
+// What Barge_object::step() uses.
+static Game_window* gwin = nullptr;
+
+struct Tile_coord {
+	int tx = 0, ty = 0, tz = 0;
+};
+
+enum {
+	MOVE_LEVITATE,
+	MOVE_ALL,
+	MOVE_SWIM,
+	MOVE_WALK
+};
+
+template <class... Args>
+static void ignore_unused_variable_warning(Args&&...) {}
+
+class Barge_object {
+	bool gathered = true;
+	bool boat     = false;
+
+	void gather() {}
+
+	Tile_coord get_tile() const {
+		return {};
+	}
+
+	int get_xtiles() const {
+		return 1;
+	}
+
+	int get_ytiles() const {
+		return 1;
+	}
+
+	int get_cx() const {
+		return 0;
+	}
+
+	int get_cy() const {
+		return 0;
+	}
+
+	void move(int, int, int) {}
+
+public:
+	bool step(Tile_coord t, int frame = -1, bool force = false);
+};
+
 #include "area_view_under_test.inc"
 
 static int failures = 0;
@@ -169,6 +254,19 @@ int main() {
 	gwin.lose_focus();
 	check(gwin.saves == 2 && gwin.refused == 0, "going to the background ends the view before saving");
 	check(gwin.map == &gwin.storage[0], "the background save is of the avatar's map");
+
+	::gwin = &gwin;
+	Barge_object barge;
+	gwin.begin_area_view(1);
+	barge.step(Tile_coord{});
+	check(!gwin.can_save(), "a barge that is not the moving one keeps the view");
+
+	gwin.moving_barge       = &barge;
+	const int viewed_checks = gwin.storage[1].chunk.eggs_checked;
+	barge.step(Tile_coord{});
+	check(gwin.can_save(), "a step of the moving barge ends the view");
+	check(gwin.storage[0].chunk.eggs_checked == 1 && gwin.storage[1].chunk.eggs_checked == viewed_checks,
+		  "the moving barge checks the eggs of its own map");
 
 	if (failures) {
 		return 1;

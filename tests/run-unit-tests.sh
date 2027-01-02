@@ -231,8 +231,8 @@ run_area_view() {
 	# The member and can_save(), from inside class Game_window.
 	awk '/^\tbool +area_view_other_map =/ {print} /^\tbool can_save\(/ {copy = 1} copy {print} copy && /^\t}/ {copy = 0}' \
 		"$root/gamewin.h" >"$dir/area_view_members_under_test.inc"
-	awk '/^void Game_window::((begin|end)_area_view|write_map|lose_focus)\(/ {copy = 1} copy {print} copy && /^}/ {copy = 0}' \
-		"$root/gamewin.cc" >"$dir/area_view_under_test.inc"
+	awk '/^(void|bool) (Game_window::((begin|end)_area_view|write_map|lose_focus)|Barge_object::step)\(/ {copy = 1} copy {print} copy && /^}/ {copy = 0}' \
+		"$root/gamewin.cc" "$root/objs/barge.cc" >"$dir/area_view_under_test.inc"
 	"$cxx" "${scalefx_flags[@]}" "$@" -I"$dir" "${includes[@]}" "$root/tests/view/test_area_view.cc" -o "$dir/test-area-view"
 	"$dir/test-area-view"
 	awk '/^USECODE_INTRINSIC\(display_area\)/ {copy = 1} copy {print} copy && /^}/ {copy = 0}' \
