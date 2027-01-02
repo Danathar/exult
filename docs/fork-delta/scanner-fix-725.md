@@ -2,4 +2,4 @@
 
 - **Files:** `audio/midi_drivers/LowLevelMidiDriver.cpp`
 - **Reason:** The game hung at start when a threaded MIDI driver failed to open its device
-- **Upstream status:** fixed upstream in upstream PR 1151
+- **Upstream status:** fixed upstream in pull request 1151
