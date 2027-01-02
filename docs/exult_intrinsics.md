@@ -4847,16 +4847,25 @@ Centers the screen on a given object.
 
 ```usecode
 UI_display_area(int pos[])
+UI_display_area(int pos[], int flags)
+UI_display_area(int pos[], int flags, int size[2])
 ```
 
 
-Displays the specified location on-screen. Overlays sprite shape 10 over the screen.
+Displays the specified location on-screen. Without flags it overlays sprite shape 10 over a 320x200 area, waits for a click and then returns the view to the Avatar.
 
 #### Parameters
 
 | Parameter / value | Description |
 | --- | --- |
 | `pos` | The location about which the screen is to be centered. Can be a 3-element (x, y, z) location or a 4-element (x, y, z, map) location. If map is omitted or is -1, the current map is used. |
+| `flags` | Optional, default 0. Add together the values below. |
+| `1` | Do not draw the crystal ball overlay. |
+| `2` | Do not wait for a click: show the normal view at `pos` and return at once. It stays until `UI_set_camera`, and `1`, `4` and `size` have no effect. |
+| `4` | Use the full game area instead of 320x200. |
+| `size` | Optional (width, height) in tiles of the area to show, centred on screen. Used only with flag `4`, and limited to the game area. |
+
+A view of another map left up with flag `2` also ends when the Avatar walks or is moved (stop the Avatar first), when a moving barge steps, when the party teleports, on another `UI_display_area`, and when the game is saved.
 
 
 <a id="set_camera"></a>
