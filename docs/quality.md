@@ -14,7 +14,7 @@ under "Where to look".
 | signal | where it lives | what it tells you | blocks merge |
 |---|---|---|---|
 | CI | `.github/workflows/ci.yml` (workflow `CI`), jobs `Unit tests (gcc)`, `Unit tests (clang)`, `E2E (tools)`, `Out-of-tree build (read-only source)` (tests PR) | unit tests built with gcc and clang (`tests/run-unit-tests.sh`), end-to-end checks of the tools (`tests/e2e/run.sh`), and a build from a read-only source tree (`tests/out-of-tree-build.sh`), so every generated file lands in the build tree. Runs on every PR and push to `master` | yes, required checks, except `Out-of-tree build (read-only source)` |
-| Coverage gate | `.github/workflows/coverage-gate.yml`, job `Coverage gate` (tests PR) | test coverage has not dropped below the recorded floor | yes, required check |
+| Coverage gate | `.github/workflows/coverage-gate.yml`, job `Coverage gate` (tests PR) | test coverage has not dropped below the recorded floor, and the floor has not fallen behind it | yes, required check |
 | upstream Linux build | upstream `ci-linux.yml` | the whole engine and tools build on Linux with gcc and clang, and the scaler conformance tests pass. Path-filtered: it skips docs-only changes and changes that touch only agent and repository tooling (see [AGENTS.md](../AGENTS.md)) | not required (path-filtered, see [branch-protection.md](branch-protection.md)); treat a red one as a blocker |
 | other platform builds (switched off) | upstream `ci-macos.yml`, `ci-windows.yml`, `ci-msvc.yml`, `ci-android.yml`, `ci-ios.yml`, `ci-freebsd.yml`, `ci-omnios.yml` | nothing: the owner switched them off for good on 2026-12-29 because only Linux is used (see [AGENTS.md](../AGENTS.md)). This is not a gap to report | no |
 | format-check | `.github/workflows/format-check.yml` | clang-format 19 diff on every PR; `continue-on-error`, so informational only | no |
@@ -41,8 +41,9 @@ gh api repos/Danathar/exult/rulesets
   included. Fix the code; do not special-case one compiler.
 - **`E2E (tools)`**: a tool (`ucc`, `expack`, `ipack`...) built but behaved
   differently. Rerun once; if it passes on the same commit, note a flake.
-- **`Coverage gate`**: coverage fell. Add the missing test; lowering the floor
-  needs the owner.
+- **`Coverage gate`**: either coverage fell (add the missing test; lowering the
+  floor needs the owner), or it rose past the floor (set both numbers in
+  `.coverage-thresholds.json` to the one the error prints).
 - **upstream `ci-linux`**: open the failing job's log. Distinguish a real compile
   error from a dependency download failure (SDL3 or package mirrors); the
   second is a rerun, the first is a fix. See the
