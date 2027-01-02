@@ -90,7 +90,7 @@ gh run view <run-id> --repo Danathar/exult --log-failed
 
 1. **Which step failed.** The upstream Linux job's steps are: install
    dependencies, checkout and build SDL3 and SDL_image 3, `autoreconf -v -i`,
-   `./configure ...`, `make -j 2`. A failure before `Configure` is
+   `./configure ...`, `make -j "$(nproc)"`. A failure before `Configure` is
    environmental or dependency; in `Build` it is a compile or link error.
 2. **Dependencies versus code.** `apt` mirror errors, a failed `git clone` of
    SDL, or `E: Unable to locate package` are not the PR's fault: rerun once
