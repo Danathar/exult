@@ -31,6 +31,9 @@ actor, to check that clearing the world and removing a monster forget it.
 driver, to check that a device that does not open returns its error instead of hanging.
 `tests/sleep/test_sleep.cc` does the same with the sleep schedule's turn in `schedule.cc`,
 to check a bed that is taken or cannot be reached, and the Avatar with no bed at all.
+`tests/view/test_area_view.cc` does the same with the state of a `UI_display_area` view left
+on another map, to check that saving is refused only while it is up and that ending it goes
+back to the avatar's map and position.
 
 ```sh
 tests/run-unit-tests.sh                 # g++

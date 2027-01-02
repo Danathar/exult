@@ -4721,6 +4721,8 @@ bool Main_actor::step(
 		int        frame,    // New frame #.
 		bool       force) {
 	rest_time = 0;    // Reset counter.
+	// Walking ends a UI_display_area view first, so the step uses the avatar's own map.
+	gwin->end_area_view();
 	t.fixme();
 	// Get chunk.
 	const int cx = t.tx / c_tiles_per_chunk;

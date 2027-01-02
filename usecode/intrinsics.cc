@@ -1278,6 +1278,9 @@ USECODE_INTRINSIC(move_object) {
 	if (!obj) {
 		return no_ret;
 	}
+	if (obj == ava) {
+		gwin->end_area_view();    // Moving the avatar ends a UI_display_area view first.
+	}
 	const Tile_coord oldpos = obj->get_tile();
 	obj->move(tile.tx, tile.ty, tile.tz, map);
 	Actor* act = as_actor(obj);
