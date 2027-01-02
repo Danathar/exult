@@ -119,6 +119,8 @@
 ## Applying or changing the ruleset
   prose: narrative: the owner's steps to apply the ruleset file
 
+[docs/display-area.md]
+
 [docs/flat_shapes.md]
 ## Overview
   prose: narrative: what the change does and why; no CI or tooling fact
