@@ -4865,7 +4865,7 @@ Displays the specified location on-screen. Without flags it overlays sprite shap
 | `4` | Use the full game area instead of 320x200. |
 | `size` | Optional (width, height) in tiles of the area to show, centred on screen. Used only with flag `4`, and limited to the game area. |
 
-A view of another map left up with flag `2` also ends when the Avatar walks or is moved (stop the Avatar first), when a moving barge steps, when the party teleports, on another `UI_display_area`, and when the game is saved.
+A view of another map left up with flag `2` also ends when the Avatar walks or is moved (stop the Avatar first), when a moving barge steps, when the party teleports, on another `UI_display_area`, and when the game saves on its own. The player cannot save while such a view is up, so end it with `UI_set_camera`.
 
 
 <a id="set_camera"></a>
