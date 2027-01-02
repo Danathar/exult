@@ -32,3 +32,22 @@ test('every job in a fork-added workflow sets timeout-minutes', () => {
         jobsWithoutTimeout(fs.readFileSync(path.join(root, f), 'utf8')).map((job) => `${f}: ${job}`));
     assert.deepEqual(missing, []);
 });
+
+// ci-linux and CodeQL come from upstream, so the test above skips them. An
+// upstream sync could drop their time limits or the parallel builds without a
+// conflict.
+for (const name of ['ci-linux', 'codeql']) {
+    const text = fs.readFileSync(path.join(root, `.github/workflows/${name}.yml`), 'utf8');
+
+    test(`${name} sets timeout-minutes`, () => {
+        assert.deepEqual(jobsWithoutTimeout(text), []);
+    });
+
+    test(`${name} builds SDL and Exult on all processors`, () => {
+        const builds = text.match(/^[ \t]*(?:run: )?(?:cmake --build|make)\b.*$/gm) ?? [];
+        assert.equal(builds.length, 3);
+        for (const line of builds) {
+            assert.match(line, /(?:--parallel|-j) "\$\(nproc\)"/);
+        }
+    });
+}
