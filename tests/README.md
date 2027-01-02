@@ -33,7 +33,9 @@ driver, to check that a device that does not open returns its error instead of h
 to check a bed that is taken or cannot be reached, and the Avatar with no bed at all.
 `tests/view/test_area_view.cc` does the same with the state of a `UI_display_area` view left
 on another map, to check that saving is refused only while it is up and that ending it goes
-back to the avatar's map and position.
+back to the avatar's map and position, including before a map save or a background save.
+`tests/view/test_display_area.cc` does the same with the intrinsic itself, to check that the
+painted area, whatever its size, is centred on the tile asked for.
 
 ```sh
 tests/run-unit-tests.sh                 # g++

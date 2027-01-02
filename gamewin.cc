@@ -1648,6 +1648,7 @@ bool Game_window::was_map_modified() {
  */
 
 void Game_window::write_map() {
+	end_area_view();    // write() refuses to save while another map is shown.
 	// No weather in initgame.dat (write_gwin). Cleared again on the way
 	// out, even if a write throws, so later savegames keep their weather.
 	struct Saving_map {
@@ -2912,6 +2913,7 @@ void Game_window::lose_focus() {
 #if defined(SDL_PLATFORM_IOS) || defined(ANDROID)
 	// Quick saving to make sure no game progress gets lost
 	// when the app goes into background.
+	end_area_view();    // write() refuses to save while another map is shown.
 	write();
 #endif
 

@@ -1804,8 +1804,10 @@ USECODE_INTRINSIC(get_weapon) {
 
 USECODE_INTRINSIC(display_area) {
 	// display_area(tilepos[, flags[, size]]) - used for crystal balls.
-	// flags: 1 = no crystal ball overlay, 2 = don't wait for a click (the view stays until UI_set_camera),
-	// 4 = use the full game area (size = [w, h] in tiles). Without flags it works as it always has.
+	// flags: 1 = no crystal ball overlay, 2 = don't wait for a click, 4 = use the full game area (size = [w, h]
+	// in tiles). Without flags it works as it always has.
+	// With flag 2 the view stays until UI_set_camera. A view of another map also ends when the Avatar walks or
+	// is moved (stop the Avatar first), when the party teleports, and when the game saves on its own.
 	const int size = parms[0].get_array_size();
 	if (size >= 3) {
 		const int flags = parms.size() > 1 ? parms[1].get_int_value() : 0;
@@ -1860,8 +1862,6 @@ USECODE_INTRINSIC(display_area) {
 		}
 		int vw = 320;    // Size of the area painted.
 		int vh = 200;
-		int vx = tx - tw / 2;    // Tile at the area's left and top.
-		int vy = ty - th / 2;
 		if (flags & 4) {
 			// Full game area, or [w, h] tiles of it, centred.
 			vw = w;
@@ -1870,15 +1870,14 @@ USECODE_INTRINSIC(display_area) {
 				vw = std::clamp<int>(parms[2].get_elem(0).get_int_value() * c_tilesize, c_tilesize, w);
 				vh = std::clamp<int>(parms[2].get_elem(1).get_int_value() * c_tilesize, c_tilesize, h);
 			}
-			x  = (w - vw) / 2;
-			y  = (h - vh) / 2;
-			vx = tx - vw / c_tilesize / 2;
-			vy = ty - vh / c_tilesize / 2;
+			x = (w - vw) / 2;
+			y = (h - vh) / 2;
 		}
 		const int save_dungeon = gwin->is_in_dungeon();
 		// Paint game area.
 		gwin->set_in_dungeon(0);    // Disable dungeon.
-		gwin->paint_map_at_tile(x, y, vw, vh, vx, vy, 4);
+		// The tile is the one at the game area's left and top; x, y, vw and vh only clip.
+		gwin->paint_map_at_tile(x, y, vw, vh, tx - tw / 2, ty - th / 2, 4);
 		// Paint sprite #10
 		//   over it, transparently.
 		if (!(flags & 1)) {
