@@ -27,6 +27,8 @@ check that a finished action in a group does not run again and that a group may 
 by one of its own actions.
 `tests/cheat/test_grabbed_actor.cc` does the same with the cheat screen's remembered
 actor, to check that clearing the world and removing a monster forget it.
+`tests/midi/test_midi_thread_init.cc` does the same with the start of a threaded MIDI
+driver, to check that a device that does not open returns its error instead of hanging.
 
 ```sh
 tests/run-unit-tests.sh                 # g++
