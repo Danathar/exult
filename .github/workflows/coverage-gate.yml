@@ -2,9 +2,10 @@ name: Coverage gate
 
 # Builds the unit tests (tests/run-unit-tests.sh) with --coverage, measures line
 # coverage of the product sources they compile, and fails when it is below the
-# floor in .coverage-thresholds.json. No path filter, so it always reports.
-# The floor and the measured file set live in .coverage-thresholds.json; raise
-# the floor when coverage rises.
+# floor in .coverage-thresholds.json, or when, rounded down, it is above it.
+# No path filter, so it always reports. The floor and the measured file set
+# live in .coverage-thresholds.json; raise the floor in the change that raises
+# coverage.
 
 on:
   pull_request:
@@ -52,7 +53,13 @@ jobs:
           echo "Line coverage floor: ${floor}%"
           gcovr --root . --object-directory "$BUILD_DIR" \
             --filter "${GITHUB_WORKSPACE}${filter}" \
-            --fail-under-line "$floor" --txt | tee coverage.txt
+            --fail-under-line "$floor" --json-summary coverage-summary.json \
+            --txt | tee coverage.txt
+          measured="$(jq -er '.line_percent | floor' coverage-summary.json)"
+          if [ "$measured" -gt "$floor" ]; then
+            echo "::error file=.coverage-thresholds.json::Line coverage is ${measured}%, above the ${floor}% floor. Set line_coverage_floor and measured_line_coverage to ${measured} in this PR."
+            exit 1
+          fi
 
       - name: Publish table
         if: always()

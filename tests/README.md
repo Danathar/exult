@@ -121,8 +121,9 @@ end-to-end tests, plus `git`.
 uses `gcovr` to measure line coverage over every product file the unit tests
 compile or include (`source_filter` in `.coverage-thresholds.json` excludes
 only `tests/`), failing below `line_coverage_floor`. A product file a new unit
-test pulls in is counted without being listed anywhere. Raise the floor when
-coverage rises.
+test pulls in is counted without being listed anywhere. The check also fails
+when coverage, rounded down, is above the floor: raise the floor in the same
+change.
 
 ## Mutation check: `tests/mutate_changed.py`
 
