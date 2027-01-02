@@ -204,6 +204,22 @@ run_midi() {
 
 run_midi "$build"
 
+# The sleep test does the same for the sleep schedule's turn in schedule.cc
+# (tests/sleep).
+# run_sleep DIR [FLAG...]: build the sleep test into DIR with FLAG... and run it.
+run_sleep() {
+	local dir=$1
+	shift
+	echo "== Sleep schedule test =="
+	mkdir -p "$dir"
+	awk '/^void Sleep_schedule::now_what\(/ {copy = 1} copy {print} copy && /^}/ {copy = 0}' \
+		"$root/schedule.cc" >"$dir/sleep_under_test.inc"
+	"$cxx" "${scalefx_flags[@]}" "$@" -I"$dir" "${includes[@]}" "$root/tests/sleep/test_sleep.cc" -o "$dir/test-sleep"
+	"$dir/test-sleep"
+}
+
+run_sleep "$build"
+
 if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	echo "== Second pass: AddressSanitizer and UndefinedBehaviorSanitizer =="
 	# Leak checking stays at the compiler's default, which is on for Linux; naming
@@ -219,4 +235,5 @@ if [ "${SANITIZE:-1}" != 0 ] && [ "${COVERAGE:-0}" != 1 ]; then
 	run_actions "$build-asan" "${sanitize_flags[@]}"
 	run_grabbed "$build-asan" "${sanitize_flags[@]}"
 	run_midi "$build-asan" "${sanitize_flags[@]}"
+	run_sleep "$build-asan" "${sanitize_flags[@]}"
 fi
